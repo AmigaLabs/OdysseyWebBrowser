@@ -3451,6 +3451,10 @@ NULL
 #endif
 ULONG icu_check(void)
 {
+#if defined(__amigaos4__) && defined(__arm__)
+    /* ARiAOS4 on ARM links ICU with its data built in: no data files to find. */
+    return TRUE;
+#else
     ULONG passed = TRUE;
     const char **ptr = icufiles;
 
@@ -3471,4 +3475,5 @@ ULONG icu_check(void)
     }
 
     return passed;
+#endif
 }

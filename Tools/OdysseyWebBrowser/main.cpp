@@ -104,7 +104,13 @@ jmp_buf bailout_env;
 
 #ifdef __amigaos4__
 TEXT version[] __attribute__((section(".text"))) = "$VER: Odyssey Web Browser 4.1.0 (16.11.2026)";
+#if defined(__ARIAOS4__)
+/* The ARM link drops every section nothing refers to (--gc-sections), and
+   "used" does not hold it there: main() names the cookie so that dos finds it. */
+static const char stackcookie[] = "$STACK: 20000000";
+#else
 static const char * __attribute__((used)) stackcookie = "$STACK: 20000000";
+#endif
 struct Library 			*IntuitionBase	= NULL;
 struct IntuitionIFace	*IIntuition 	= NULL;
 
@@ -740,6 +746,9 @@ void main_loop(void)
 
 int main (int argc, char* argv[])
 {
+#if defined(__ARIAOS4__)
+	__asm__ volatile("" : : "r"(stackcookie));
+#endif
 	#ifdef __amigaos4__	
 	// save tc_UserData on run.	
 	struct Task *CurrentTask = FindTask(NULL);

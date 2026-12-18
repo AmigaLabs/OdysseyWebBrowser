@@ -284,6 +284,14 @@ RefPtr<ArrayBuffer> FragmentedSharedBuffer::tryCreateArrayBuffer() const
 void FragmentedSharedBuffer::append(const FragmentedSharedBuffer& data)
 {
     ASSERT(!m_contiguous);
+    // Make room by half as much again, not just for these segments:
+    // appendContainerWithMapping() reserves the exact size, so a buffer that
+    // a download appends one received chunk to at a time was reallocated
+    // and copied whole on every chunk - quadratic in the number of chunks,
+    // seconds of the main thread for a speed test's parallel downloads.
+    size_t needed = m_segments.size() + data.m_segments.size();
+    if (needed > m_segments.capacity())
+        m_segments.reserveCapacity(std::max<size_t>(needed, m_segments.capacity() + m_segments.capacity() / 2 + 16));
     m_segments.appendContainerWithMapping(data.m_segments, [&](auto& element) {
         DataSegmentVectorEntry entry { m_size, element.segment.copyRef() };
         m_size += element.segment->size();

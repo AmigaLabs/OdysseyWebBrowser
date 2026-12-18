@@ -1643,7 +1643,7 @@ DEFSMETHOD(OWBBrowser_Update)
         if(src && data->rp_offscreen.BitMap)
         {
 #if OS(AMIGAOS)
-            WritePixelArray(src, data->update_x, data->update_y, stride, PIXF_A8R8G8B8, &data->rp_offscreen, data->update_x, data->update_y, data->update_width, data->update_height);
+            WritePixelArray(src, data->update_x, data->update_y, stride, PIXF_NATIVE_ARGB, &data->rp_offscreen, data->update_x, data->update_y, data->update_width, data->update_height);
 #else
             WritePixelArray(src, data->update_x, data->update_y, stride, &data->rp_offscreen, data->update_x, data->update_y, data->update_width, data->update_height, NATIVE_ARGB);
 #endif // OS(AMIGAOS)
@@ -1773,7 +1773,7 @@ DEFMMETHOD(Draw)
                 if(src)
                 {
 #if OS(AMIGAOS)
-                    WritePixelArray(src, 0, 0, stride, PIXF_A8R8G8B8, &data->rp_offscreen, 0, 0, data->width, data->height);
+                    WritePixelArray(src, 0, 0, stride, PIXF_NATIVE_ARGB, &data->rp_offscreen, 0, 0, data->width, data->height);
 #else
                     WritePixelArray(src, 0, 0, stride, &data->rp_offscreen, 0, 0, data->width, data->height, NATIVE_ARGB);
 #endif // OS(AMIGAOS)  
@@ -3436,7 +3436,7 @@ DEFMMETHOD(CreateDragImage)
 #if OS(AROS)
             WritePixelArray(src, 0,0, stride, &rp, 0, 0, width, height, RECTFMT_BGRA32);
 #elif OS(AMIGAOS)
-            WritePixelArray(src, 0,0, stride, PIXF_A8R8G8B8, &rp, 0, 0, width, height);
+            WritePixelArray(src, 0,0, stride, PIXF_NATIVE_ARGB, &rp, 0, 0, width, height);
 #else
             WritePixelArray(src, 0,0, stride, &rp, 0, 0, width, height, RECTFMT_ARGB);
 #endif

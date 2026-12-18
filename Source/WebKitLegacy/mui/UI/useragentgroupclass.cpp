@@ -62,6 +62,8 @@
 #define OSHEADER "AROS x86_64"
 #elif OS(MORPHOS)
 #define OSHEADER "Macintosh; PowerPC MorphOS %u.%u"
+#elif OS(AMIGAOS) && defined(__ARIAOS4__)
+#define OSHEADER "ARM ARiAOS4"
 #elif OS(AMIGAOS)
 #define OSHEADER "PowerPC AmigaOS"
 #endif
@@ -69,7 +71,15 @@ static const char verfmt[] = "Mozilla/5.0 (" OSHEADER "; Odyssey Web Browser; rv
 static char odysseyuseragent[sizeof(verfmt) + 2 * (10 - 2)];
 STATIC CONST_STRPTR useragents_labels2[UA_MAX_INMENU + 1];
 STATIC CONST_STRPTR useragents_strings2[UA_MAX_INMENU + 1];
+// ARiAOS4 presents itself as Safari 27 by default: sites that sniff the agent (Wikipedia among them)
+// refuse or misdetect the Odyssey string, and the engine is WebKit like Safari's.
+#if defined(__ARIAOS4__)
+#define UA_SAFARI_CURRENT "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
+#endif
 STATIC CONST_STRPTR ua_builtin_labels[] = {
+#if defined(__ARIAOS4__)
+    "Safari 27 (Mac)",
+#endif
     "Odyssey Web Browser", "Firefox (Linux)", "Firefox (Windows)",
     "Windows 10 Edge", "Windows 10 Chrome", "Internet Explorer 6",
     "Opera (Windows)", "Safari 13.1 (Mac)", "Chrome 42 (Linux)",
@@ -77,6 +87,9 @@ STATIC CONST_STRPTR ua_builtin_labels[] = {
     "Google Pixel 9 Pro", NULL
 };
 STATIC CONST_STRPTR ua_builtin_strings[] = {
+#if defined(__ARIAOS4__)
+    UA_SAFARI_CURRENT,
+#endif
     odysseyuseragent,
     "Mozilla/5.0 (X11; Linux i686; rv:138.0) Gecko/20100101 Firefox/138.0",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:138.0) Gecko/20100101 Firefox/138.0",

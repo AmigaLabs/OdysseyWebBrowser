@@ -284,7 +284,7 @@ void methodstack_push(APTR obj, ULONG cnt, ...)
             pm->m[i] = va_arg(va, ULONG);
             i++;
         }
-        if (SysBase->ThisTask == (APTR)mstask)
+        if (FindTask(NULL) == (APTR)mstask)
         {
             methodstack_check();
             DoMethodA(obj, (Msg)&pm->m[0]);
@@ -313,11 +313,7 @@ ULONG methodstack_push_sync(APTR obj, ULONG cnt, ...)
 
     if ((pm = AllocMem(size, MEMF_ANY)))
     {
-        #ifdef __amigaos4__
-        struct Process *thisproc = (APTR)(struct Process *)((struct ExecBase *)SysBase)->ThisTask;
-        #else
-        struct Process *thisproc = (APTR)SysBase->ThisTask;
-        #endif
+        struct Process *thisproc = (struct Process *)FindTask(NULL);
 
         struct MsgPort *replyport = NULL;
         ULONG i = 0;
@@ -463,7 +459,7 @@ void methodstack_push_A(APTR obj, ULONG cnt, IPTR *args)
             i++;
         }
 
-        struct Task *thisTask = ((struct ExecBase *)SysBase)->ThisTask;
+        struct Task *thisTask = FindTask(NULL);
 
         if (thisTask == (APTR)mstask)
         {
@@ -491,7 +487,7 @@ ULONG methodstack_push_sync_A(APTR obj, ULONG cnt, IPTR *args)
 
     if ((pm = malloc(size)))
     {
-        struct Process *thisproc = (struct Process *)((struct ExecBase *)SysBase)->ThisTask;
+        struct Process *thisproc = (struct Process *)FindTask(NULL);
         struct MsgPort *replyport = NULL;
         ULONG i = 0;
 
@@ -555,7 +551,7 @@ void methodstack_push(APTR obj, ULONG cnt, ...)
             i++;
         }
 
-        if ( (struct Process *)((struct ExecBase *)SysBase)->ThisTask == (APTR)mstask)
+        if ( (struct Process *)FindTask(NULL) == (APTR)mstask)
         {
             methodstack_check();
             DoMethodA(obj, (Msg)&pm->m[0]);
@@ -584,7 +580,7 @@ ULONG methodstack_push_sync(APTR obj, ULONG cnt, ...)
 
     if ((pm = malloc(size)))
     {
-        struct Process *thisproc = (APTR)(struct Process *)((struct ExecBase *)SysBase)->ThisTask;
+        struct Process *thisproc = (struct Process *)FindTask(NULL);
 
         struct MsgPort *replyport = NULL;
         ULONG i = 0;

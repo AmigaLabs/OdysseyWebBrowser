@@ -1049,6 +1049,18 @@ DEFNEW
     owbTimer = Thread::create("[OWB] Timer", [] {
         TimerFunc();
     });
+
+    /*
+     * Wake the main loop as soon as the main RunLoop has work - a function
+     * dispatched from another thread (a network reply), a timer started -
+     * rather than at the next tick of the timer thread, up to 14 ms later.
+     * Each step of a page load hops to the main thread several times, and
+     * every hop waited for the tick. The tick stays, for timers that come due.
+     */
+    RunLoop::setWakeUpCallback([] {
+        if (mainTask)
+            Signal(mainTask, SIGBREAKF_CTRL_E);
+    });
  
     obj = (Object *) DoSuperNew(cl, obj,
             MUIA_Application_Title      , "Odyssey Web Browser",
@@ -1161,7 +1173,12 @@ DEFNEW
         if(restoremode == MV_OWBApp_SessionRestore_Off || DoMethod(app, MM_OWBApp_RestoreSession, restoremode == MV_OWBApp_SessionRestore_Ask ? TRUE : FALSE, FALSE) == FALSE)
         {
             char *starturl = (char *) GetTagData(MA_OWBBrowser_URL, 0, msg->ops_AttrList);
+#if defined(__ARIAOS4__)
+            /* ARiAOS4: the first window starts with the page focused, not the address bar */
+            DoMethod(app, MM_OWBApp_AddWindow, (starturl && starturl[0]) ? starturl : data->startpage, FALSE, NULL, FALSE, NULL, FALSE);
+#else
             DoMethod(app, MM_OWBApp_AddWindow, (starturl && starturl[0]) ? starturl : data->startpage, FALSE, NULL, TRUE, NULL, FALSE);
+#endif
         }
         else
         {
@@ -2575,7 +2592,7 @@ void prefs_update(Object *obj, struct Data *data)
     sharedPreferences->setLocalStorageEnabled((bool) getv(data->prefswin, MA_OWBApp_EnableLocalStorage));
 
     /* JavaScript JIT */
-    if (FindToolType(data->diskobject->do_ToolTypes, "NO_JSC_JIT"))
+    if (FindToolType(data->diskobject ? data->diskobject->do_ToolTypes : NULL, "NO_JSC_JIT"))
     {
         JSC::Options::useJIT()              = false;
         JSC::Options::useBaselineJIT()      = false;
@@ -2596,9 +2613,9 @@ void prefs_update(Object *obj, struct Data *data)
     /* Concurrent JS slows down DFG by 20% and FTL by 50%. Due to single core under AROS? */
     JSC::Options::useConcurrentJIT()    = false;
 
-    if (FindToolType(data->diskobject->do_ToolTypes, "FTL"))
+    if (FindToolType(data->diskobject ? data->diskobject->do_ToolTypes : NULL, "FTL"))
         JSC::Options::useFTLJIT() = true;
-    if (FindToolType(data->diskobject->do_ToolTypes, "CONCURRENT_JIT"))
+    if (FindToolType(data->diskobject ? data->diskobject->do_ToolTypes : NULL, "CONCURRENT_JIT"))
         JSC::Options::useConcurrentJIT() = true;
 
 
@@ -2606,7 +2623,7 @@ void prefs_update(Object *obj, struct Data *data)
     /* Force full collection */
     JSC::Options::useGenerationalGC() = true;
 
-    if (FindToolType(data->diskobject->do_ToolTypes, "MSE"))
+    if (FindToolType(data->diskobject ? data->diskobject->do_ToolTypes : NULL, "MSE"))
         sharedPreferences->setMediaSourceEnabled(true);
     else
         sharedPreferences->setMediaSourceEnabled(false);
@@ -2615,6 +2632,12 @@ void prefs_update(Object *obj, struct Data *data)
         CurlContext::singleton().sslHandle().setIgnoreSSLErrors(true);
     else
         CurlContext::singleton().sslHandle().setIgnoreSSLErrors(false);
+#if defined(__ARIAOS4__)
+    /* The certificate bundle of the system when the configured one is not there
+       (the default ENV:SYS/Certificates/ca-bundle.crt does not exist on ARiAOS4). */
+    if (access(data->certificate_path, R_OK) != 0 && access("DEVS:curl-ca-bundle.crt", R_OK) == 0)
+        stccpy(data->certificate_path, "DEVS:curl-ca-bundle.crt", sizeof(data->certificate_path));
+#endif
     CurlContext::singleton().sslHandle().setCACertPath(String(data->certificate_path));
 
     sharedPreferences->postPreferencesChangesNotification();

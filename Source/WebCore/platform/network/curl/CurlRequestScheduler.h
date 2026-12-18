@@ -81,6 +81,12 @@ private:
     Vector<Function<void()>> m_taskQueue;
     UncheckedKeyHashSet<CurlRequestSchedulerClient*> m_activeJobs;
     HashMap<CURL*, CurlRequestSchedulerClient*> m_clientMaps;
+#if PLATFORM(MUI) && defined(__ARIAOS4__)
+    // Connection attempts made so far for each transfer that has not yet
+    // connected; worker thread only. See retryConnectIfLost().
+    HashMap<CURL*, unsigned> m_connectAttempts;
+    bool retryConnectIfLost(CURL*, CURLcode);
+#endif
 
     Lock m_multiHandleMutex;
     std::optional<CurlMultiHandle> m_curlMultiHandle;

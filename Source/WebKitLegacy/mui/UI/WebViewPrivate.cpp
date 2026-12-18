@@ -659,6 +659,12 @@ void MorphOSWebFrameDelegate::updateTitle(void *browser, char *title, bool isUTF
 {
     char * converted_title = title;
 
+#if defined(__ARIAOS4__)
+    /* ARiAOS4 draws UTF-8 text as it is (graphics.library tells it from 8-bit text, intuition cuts titles on character
+     * boundaries): the title keeps every character of the page's, where the local 8-bit codeset turned an em dash, quotes or
+     * any non-Latin letter into '?'. */
+    isUTF8 = false;
+#endif
     if(isUTF8)
     {
         converted_title = utf8_to_local(title);

@@ -187,6 +187,12 @@ void CurlRequestScheduler::executeTasks()
         task();
 }
 
+#if PLATFORM(MUI) && defined(__ARIAOS4__)
+// See retryConnectIfLost().
+static constexpr long connectAttemptTimeoutMS = 3000;
+static constexpr unsigned maxConnectAttempts = 3;
+#endif
+
 void CurlRequestScheduler::workerThread()
 {
     ASSERT(!isMainThread());
@@ -210,7 +216,15 @@ void CurlRequestScheduler::workerThread()
 
 #if 1
         CURLMcode mc = CURLM_OK;
-#if PLATFORM(MUI)
+#if PLATFORM(MUI) && defined(__ARIAOS4__)
+        // Wait for a socket to be ready, at most 5 ms: data that arrives is
+        // handled at once instead of at the next 10 ms tick, and a transfer
+        // added meanwhile (which cannot wake the poll: there is no socketpair
+        // for curl_multi_wakeup) still starts within 5 ms.
+        mc = m_curlMultiHandle->poll({ }, 5);
+        if (mc != CURLM_OK)
+            usleep(5 * 1000);
+#elif PLATFORM(MUI)
         // curl_multi_poll() is unreliable on MUI and can stall request completion (and spin the CPU).
         // Use a fixed 10 ms tick instead (as in 2.34).
         usleep(10 * 1000);
@@ -246,6 +260,11 @@ void CurlRequestScheduler::workerThread()
                 break;
 
             ASSERT(msg->msg == CURLMSG_DONE);
+#if PLATFORM(MUI) && defined(__ARIAOS4__)
+            if (retryConnectIfLost(msg->easy_handle, msg->data.result))
+                continue;
+            m_connectAttempts.remove(msg->easy_handle);
+#endif
             if (auto client = m_clientMaps.inlineGet(msg->easy_handle))
                 completeTransfer(client, msg->data.result);
         }
@@ -271,6 +290,10 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
             return;
         }
 
+#if PLATFORM(MUI) && defined(__ARIAOS4__)
+        curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, connectAttemptTimeoutMS);
+        m_connectAttempts.set(handle, 1);
+#endif
         auto addResult = m_curlMultiHandle->addHandle(handle);
         if (addResult != CURLM_OK) {
             completeTransfer(client, CURLE_FAILED_INIT);
@@ -285,6 +308,47 @@ void CurlRequestScheduler::startTransfer(CurlRequestSchedulerClient* client)
     m_activeJobs.add(client);
     m_taskQueue.append(WTFMove(task));
 }
+
+#if PLATFORM(MUI) && defined(__ARIAOS4__)
+// A connection whose SYN goes unanswered: now and then a router or a
+// server drops every packet of one particular connection, and only a new
+// connection - another local port - gets through. Browsers hide this by
+// opening a second connection when the first is slow to come up; a
+// request here waited instead, until the page's own timeout gave up on it
+// (fast.com: 9 s, then it threw the measurement away). So the first two
+// attempts get a short connect timeout, and a transfer whose connection
+// did not come up in time is started again on a new connection; the last
+// attempt has the normal timeout. Nothing has been sent at that point, so
+// starting over is invisible to the request.
+
+bool CurlRequestScheduler::retryConnectIfLost(CURL* handle, CURLcode result)
+{
+    if (result != CURLE_OPERATION_TIMEDOUT && result != CURLE_COULDNT_CONNECT)
+        return false;
+    auto it = m_connectAttempts.find(handle);
+    if (it == m_connectAttempts.end() || it->value >= maxConnectAttempts)
+        return false;
+    // Only while nothing has gone out: the connect timeout covers name
+    // lookup, TCP and TLS, and a request already sent is not repeated.
+    long requestSize = 0;
+    if (curl_easy_getinfo(handle, CURLINFO_REQUEST_SIZE, &requestSize) != CURLE_OK || requestSize > 0)
+        return false;
+    auto client = m_clientMaps.inlineGet(handle);
+    if (!client)
+        return false;
+
+    unsigned attempt = ++it->value;
+    m_curlMultiHandle->removeHandle(handle);
+    if (attempt >= maxConnectAttempts)
+        curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(CurlContext::singleton().connectTimeout().milliseconds()));
+    if (m_curlMultiHandle->addHandle(handle) != CURLM_OK) {
+        m_connectAttempts.remove(handle);
+        completeTransfer(client, result);
+        return true;
+    }
+    return true;
+}
+#endif
 
 void CurlRequestScheduler::completeTransfer(CurlRequestSchedulerClient* client, CURLcode result)
 {
@@ -313,6 +377,9 @@ void CurlRequestScheduler::finalizeTransfer(CurlRequestSchedulerClient* client, 
     auto task = [this, client, completionHandler = WTFMove(completionHandler)]() {
         if (client->handle()) {
             if (m_clientMaps.contains(client->handle())) {
+#if PLATFORM(MUI) && defined(__ARIAOS4__)
+                m_connectAttempts.remove(client->handle());
+#endif
                 m_clientMaps.remove(client->handle());
                 m_curlMultiHandle->removeHandle(client->handle());
             }

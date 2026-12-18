@@ -11,6 +11,13 @@
 //
 // A large block is laid out as: [padding][16-byte header][user data], the header being
 // {magic, magic ^ user-pointer, AllocVec base, user size}. free() recognises large blocks by that header.
+// Aligned slabs: memalign() with an alignment of 4 to 32 KB and a size no larger than it (JavaScriptCore's
+// 16 KB MarkedBlocks, at 16 KB alignment) is served from slabs of 512 KB taken with AllocVec, one slot per
+// request, slots back to back. clib4 needs a chunk header right below the data, so each such block cost it
+// ~32 KB; here it costs its own size plus ~3% for the slab's alignment slack, and an empty slab goes back to
+// the system. The slots carry no header: a slab is found from the pointer in a sorted table, which free()
+// only consults for pointers aligned to 4 KB.
+//
 // shortcut: reads 16 bytes before every freed pointer, fine for clib4 blocks (they have a header), upgrade if a
 // foreign allocator's pointers are ever freed here.
 
@@ -21,6 +28,7 @@
 #include <atomic>
 
 #include <proto/exec.h>
+#include <exec/semaphores.h>
 
 extern "C" {
 void* __real_malloc(size_t);
@@ -121,6 +129,243 @@ inline void* smallTrack(void* p)
     return p;
 }
 
+
+// ---- aligned slabs ----
+
+constexpr size_t SlabMinAlign = 4 * 1024;
+constexpr size_t SlabMaxAlign = 32 * 1024;
+constexpr unsigned SlabClasses = 4; // 4, 8, 16, 32 KB
+constexpr size_t SlabBytes = 512 * 1024;
+constexpr unsigned SlabMaxSlots = SlabBytes / SlabMinAlign; // 128
+
+struct Slab {
+    char* base;            // what AllocVec returned
+    uintptr_t start;       // first slot, aligned to 'align'
+    uint32_t align;
+    uint16_t slots;
+    uint16_t used;
+    uint32_t freeMap[SlabMaxSlots / 32]; // bit set = slot free
+    Slab* prev;            // on its class's list of slabs with a free slot
+    Slab* next;
+    bool listed;
+};
+
+struct SlabState {
+    SignalSemaphore lock;
+    Slab* avail[SlabClasses];  // slabs with at least one free slot
+    Slab* spare[SlabClasses];  // one empty slab kept per class, listed in avail
+    Slab** table;              // every slab, sorted by start
+    unsigned count;
+    unsigned capacity;
+};
+
+SlabState s_slab;
+std::atomic<int> s_slabReady { 0 }; // 0 not set up, 1 being set up, 2 ready
+std::atomic<uintptr_t> s_slabLow { UINTPTR_MAX };
+std::atomic<uintptr_t> s_slabHigh { 0 };
+
+void slabLock()
+{
+    if (s_slabReady.load(std::memory_order_acquire) != 2) {
+        int expected = 0;
+        if (s_slabReady.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
+            memset(&s_slab, 0, sizeof(s_slab));
+            InitSemaphore(&s_slab.lock);
+            s_slabReady.store(2, std::memory_order_release);
+        } else {
+            while (s_slabReady.load(std::memory_order_acquire) != 2)
+                ; // set up by another task in a few instructions
+        }
+    }
+    ObtainSemaphore(&s_slab.lock);
+}
+
+inline void slabUnlock() { ReleaseSemaphore(&s_slab.lock); }
+
+inline int slabClass(size_t alignment, size_t n)
+{
+    if (alignment < SlabMinAlign || alignment > SlabMaxAlign || (alignment & (alignment - 1)) || n > alignment || !n)
+        return -1;
+    int c = 0;
+    for (size_t a = SlabMinAlign; a < alignment; a <<= 1)
+        c++;
+    return c;
+}
+
+void slabListAdd(int c, Slab* s)
+{
+    s->prev = nullptr;
+    s->next = s_slab.avail[c];
+    if (s->next)
+        s->next->prev = s;
+    s_slab.avail[c] = s;
+    s->listed = true;
+}
+
+void slabListRemove(int c, Slab* s)
+{
+    if (s->prev)
+        s->prev->next = s->next;
+    else
+        s_slab.avail[c] = s->next;
+    if (s->next)
+        s->next->prev = s->prev;
+    s->prev = s->next = nullptr;
+    s->listed = false;
+}
+
+// Index of the first slab whose start is above 'p'.
+unsigned slabUpper(uintptr_t p)
+{
+    unsigned lo = 0, hi = s_slab.count;
+    while (lo < hi) {
+        unsigned mid = (lo + hi) / 2;
+        if (s_slab.table[mid]->start <= p)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+Slab* slabFind(uintptr_t p)
+{
+    unsigned i = slabUpper(p);
+    if (!i)
+        return nullptr;
+    Slab* s = s_slab.table[i - 1];
+    return p < s->start + (uintptr_t)s->slots * s->align ? s : nullptr;
+}
+
+Slab* slabCreate(int c)
+{
+    size_t align = SlabMinAlign << c;
+    if (s_slab.count == s_slab.capacity) {
+        unsigned cap = s_slab.capacity ? s_slab.capacity * 2 : 64;
+        auto** t = static_cast<Slab**>(__real_realloc(s_slab.table, cap * sizeof(Slab*)));
+        if (!t)
+            return nullptr;
+        s_slab.table = t;
+        s_slab.capacity = cap;
+    }
+    auto* s = static_cast<Slab*>(__real_malloc(sizeof(Slab)));
+    if (!s)
+        return nullptr;
+    char* base = static_cast<char*>(AllocVec(SlabBytes + align, MEMF_SHARED));
+    if (!base) {
+        __real_free(s);
+        return nullptr;
+    }
+    memset(s, 0, sizeof(*s));
+    s->base = base;
+    s->start = (reinterpret_cast<uintptr_t>(base) + align - 1) & ~(uintptr_t)(align - 1);
+    s->align = align;
+    s->slots = SlabBytes / align;
+    for (unsigned i = 0; i < s->slots; i++)
+        s->freeMap[i / 32] |= 1u << (i % 32);
+
+    unsigned at = slabUpper(s->start);
+    memmove(s_slab.table + at + 1, s_slab.table + at, (s_slab.count - at) * sizeof(Slab*));
+    s_slab.table[at] = s;
+    s_slab.count++;
+
+    uintptr_t low = s_slabLow.load(std::memory_order_relaxed);
+    if (s->start < low)
+        s_slabLow.store(s->start, std::memory_order_relaxed);
+    uintptr_t end = s->start + SlabBytes;
+    if (end > s_slabHigh.load(std::memory_order_relaxed))
+        s_slabHigh.store(end, std::memory_order_relaxed);
+
+    slabListAdd(c, s);
+    return s;
+}
+
+void slabDestroy(int c, Slab* s)
+{
+    if (s->listed)
+        slabListRemove(c, s);
+    unsigned at = slabUpper(s->start) - 1; // the table holds s itself
+    memmove(s_slab.table + at, s_slab.table + at + 1, (s_slab.count - at - 1) * sizeof(Slab*));
+    s_slab.count--;
+    FreeVec(s->base);
+    __real_free(s);
+}
+
+void* slabAlloc(int c)
+{
+    slabLock();
+    Slab* s = s_slab.avail[c];
+    if (!s && !(s = slabCreate(c))) {
+        slabUnlock();
+        return nullptr;
+    }
+    if (s == s_slab.spare[c])
+        s_slab.spare[c] = nullptr;
+    unsigned slot = 0;
+    for (unsigned w = 0; w < SlabMaxSlots / 32; w++) {
+        if (s->freeMap[w]) {
+            slot = w * 32 + __builtin_ctz(s->freeMap[w]);
+            s->freeMap[w] &= ~(1u << (slot % 32));
+            break;
+        }
+    }
+    if (++s->used == s->slots)
+        slabListRemove(c, s);
+    slabUnlock();
+    track(s->align);
+    return reinterpret_cast<void*>(s->start + (uintptr_t)slot * s->align);
+}
+
+// A pointer that may be a slot: aligned to 4 KB and inside the span the slabs have covered.
+inline bool slabCandidate(void* p)
+{
+    uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    return !(a & (SlabMinAlign - 1)) && a >= s_slabLow.load(std::memory_order_relaxed)
+        && a < s_slabHigh.load(std::memory_order_relaxed);
+}
+
+// Frees 'p' if it is a slot; false if it is not one.
+bool slabFree(void* p)
+{
+    if (!slabCandidate(p))
+        return false;
+    uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    slabLock();
+    Slab* s = slabFind(a);
+    if (!s) {
+        slabUnlock();
+        return false;
+    }
+    int c = slabClass(s->align, s->align);
+    unsigned slot = (a - s->start) / s->align;
+    untrack(s->align);
+    s->freeMap[slot / 32] |= 1u << (slot % 32);
+    s->used--;
+    if (!s->listed)
+        slabListAdd(c, s);
+    if (!s->used) {
+        // Keep one empty slab per class against a free/alloc see-saw; give the rest back.
+        if (!s_slab.spare[c])
+            s_slab.spare[c] = s;
+        else if (s_slab.spare[c] != s)
+            slabDestroy(c, s);
+    }
+    slabUnlock();
+    return true;
+}
+
+// The slot size if 'p' is a slot, else 0.
+size_t slabSize(void* p)
+{
+    if (!slabCandidate(p))
+        return 0;
+    slabLock();
+    Slab* s = slabFind(reinterpret_cast<uintptr_t>(p));
+    size_t n = s ? s->align : 0;
+    slabUnlock();
+    return n;
+}
+
 } // namespace
 
 #if OWB_MEM_STATS
@@ -154,6 +399,9 @@ void* __wrap_calloc(size_t count, size_t size)
 
 void* __wrap_memalign(size_t alignment, size_t n)
 {
+    int c = slabClass(alignment, n);
+    if (c >= 0)
+        return slabAlloc(c);
     if (n >= LargeThreshold)
         return largeAlloc(n, alignment, false);
     return smallTrack(__real_memalign(alignment, n));
@@ -162,6 +410,8 @@ void* __wrap_memalign(size_t alignment, size_t n)
 void __wrap_free(void* p)
 {
     if (!p)
+        return;
+    if (slabFree(p))
         return;
     if (auto* h = largeHeader(p)) {
         largeFree(h);
@@ -175,6 +425,8 @@ size_t __wrap_malloc_usable_size(void* p)
 {
     if (!p)
         return 0;
+    if (size_t n = slabSize(p))
+        return n;
     if (auto* h = largeHeader(p))
         return h->size;
     return __real_malloc_usable_size(p);
@@ -187,6 +439,17 @@ void* __wrap_realloc(void* p, size_t n)
     if (!n) {
         __wrap_free(p);
         return nullptr;
+    }
+
+    if (size_t slot = slabSize(p)) {
+        if (n <= slot)
+            return p;
+        void* q = __wrap_malloc(n);
+        if (!q)
+            return nullptr;
+        memcpy(q, p, slot);
+        __wrap_free(p);
+        return q;
     }
 
     auto* h = largeHeader(p);

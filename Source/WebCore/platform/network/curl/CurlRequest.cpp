@@ -482,6 +482,38 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> buffer)
                 return 0;
 #endif
         }
+#if PLATFORM(MUI) && defined(__ARIAOS4__)
+        else if (!m_messageQueue) {
+            // One delivery to the main thread at a time: what arrives while
+            // one is queued joins it. Every delivery runs the whole loader
+            // chain on the main thread - resource loader, cache, XHR,
+            // progress events, the network lights - and a chunk is often a
+            // single TLS record, 16 KB, so a speed test's parallel downloads
+            // queued over a thousand a second and the main thread never got
+            // to paint: the page stood still for seconds at a time. Batching
+            // costs a copy and adapts by itself - the further behind the main
+            // thread is, the larger each batch it takes.
+            bool post;
+            {
+                Locker locker { m_pendingDataLock };
+                m_pendingData.append(buffer);
+                post = !m_pendingDataPosted;
+                m_pendingDataPosted = true;
+            }
+            if (post) {
+                callClient([](CurlRequest& request, CurlRequestClient& client) {
+                    Vector<uint8_t> data;
+                    {
+                        Locker locker { request.m_pendingDataLock };
+                        data = std::exchange(request.m_pendingData, { });
+                        request.m_pendingDataPosted = false;
+                    }
+                    if (!data.isEmpty())
+                        client.curlDidReceiveData(request, SharedBuffer::create(WTFMove(data)));
+                });
+            }
+        }
+#endif
         else {
             callClient([buffer = SharedBuffer::create(buffer)](CurlRequest& request, CurlRequestClient& client) mutable {
                 client.curlDidReceiveData(request, WTFMove(buffer));

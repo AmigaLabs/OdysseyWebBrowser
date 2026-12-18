@@ -854,7 +854,13 @@ unsigned initializeMaximumHTTPConnectionCountPerHost()
 {
     // This is used by the loader to control the number of issued parallel load requests. 
     // Four seems to be a common default in HTTP frameworks.
+#if PLATFORM(MUI)
+    // As many as curl opens to one host (CurlDefaultMaxHostConnections): with 4 here the
+    // loader kept two of curl's six connections a host idle.
+    return 6;
+#else
     return 4;
+#endif
 }
 #endif
 

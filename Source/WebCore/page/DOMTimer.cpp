@@ -49,7 +49,13 @@
 
 namespace WebCore {
 
-#if OS(MORPHOS) || OS(AMIGAOS)
+/*
+ * The 100/200 ms floors are for the slow PowerPC machines this port came from.
+ * ARiAOS4 runs on cores fast enough for the standard values, and with the
+ * floors every setTimeout(0) waited 100 ms: script-driven pages (YouTube) took
+ * half a minute to build with the processor idle.
+ */
+#if (OS(MORPHOS) || OS(AMIGAOS)) && !defined(__ARIAOS4__)
 static constexpr Seconds minIntervalForNonUserObservableChangeTimers { 2_s }; // Empirically determined to maximize battery life.
 static constexpr Seconds minIntervalForOneShotTimers { 100_ms };
 static constexpr Seconds minIntervalForRepeatingTimers { 200_ms };
