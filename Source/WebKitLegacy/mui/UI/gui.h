@@ -21,6 +21,14 @@ Object * VARARGS68K DoSuperNew(struct IClass *cl, Object *obj, ...);
 ULONG _WritePixelArrayAlpha(APTR src, UWORD srcx, UWORD srcy, UWORD srcmod, struct RastPort *rp, UWORD destx, UWORD desty, UWORD width, UWORD height, ULONG globalalpha);
 #define WritePixelArrayAlpha _WritePixelArrayAlpha
 
+/* A cairo ARGB32 pixel is a native-endian 32-bit word: A R G B bytes on
+   big-endian AmigaOS 4, B G R A bytes on little-endian ARiAOS4 (ARM). */
+#if defined(__ARIAOS4__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define PIXF_NATIVE_ARGB PIXF_B8G8R8A8
+#else
+#define PIXF_NATIVE_ARGB PIXF_A8R8G8B8
+#endif
+
 #ifdef __cplusplus
 }
 #endif

@@ -4,6 +4,14 @@
 #include <proto/graphics.h>
 #include <stdarg.h>
 
+/* A cairo ARGB32 pixel is a native-endian 32-bit word: A R G B bytes on
+   big-endian AmigaOS 4, B G R A bytes on little-endian ARiAOS4 (ARM). */
+#if defined(__ARIAOS4__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define PIXF_NATIVE_ARGB PIXF_B8G8R8A8
+#else
+#define PIXF_NATIVE_ARGB PIXF_A8R8G8B8
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -26,7 +34,23 @@ Object * STDARGS VARARGS68K DoSuperNew(struct IClass *cl, Object * obj, ...)
 
         va_start(args, obj);
         msg.MethodID = OM_NEW;
+#if defined(__arm__)
+        /* ARM varargs are not laid out as a tag list: copy the pairs up to
+           TAG_DONE (and a TAG_MORE's pointer) into one. */
+        struct TagItem tags[128];
+        int n = 0;
+        for (;;) {
+            Tag t = va_arg(args, Tag);
+            tags[n].ti_Tag = t;
+            if (t == TAG_DONE || n == 127) { tags[n].ti_Tag = TAG_DONE; tags[n].ti_Data = 0; break; }
+            tags[n].ti_Data = va_arg(args, ULONG);
+            if (t == TAG_MORE) break;
+            n++;
+        }
+        msg.ops_AttrList = tags;
+#else
         msg.ops_AttrList = va_getlinearva(args, struct TagItem *);
+#endif
         msg.ops_GInfo = NULL;
         rc = (Object *)DoSuperMethodA(cl, obj, (Msg)&msg);
         va_end(args);
@@ -63,7 +87,7 @@ ULONG _WritePixelArrayAlpha(APTR src, UWORD srcx, UWORD srcy, UWORD srcmod, stru
         ULONG *dpix;
 
         //ReadPixelArray(buf, 0, 0, width * 4, rp, destx, desty + y, width, 1, RECTFMT_ARGB);
-        ReadPixelArray(rp, destx, desty + y, (uint8 *)buf, 0, 0, width * 4, PIXF_A8R8G8B8, width, 1);
+        ReadPixelArray(rp, destx, desty + y, (uint8 *)buf, 0, 0, width * 4, PIXF_NATIVE_ARGB, width, 1);
 
 
         spix = (ULONG *)((ULONG)src + (srcy + y) * srcmod + srcx * sizeof(ULONG));
@@ -103,7 +127,7 @@ ULONG _WritePixelArrayAlpha(APTR src, UWORD srcx, UWORD srcy, UWORD srcmod, stru
         }
 
         //WritePixelArray(buf, 0, 0, width * 4, rp, destx, desty + y, width, 1, RECTFMT_ARGB);
-        WritePixelArray((uint8 *)buf,0,0,width *4, PIXF_A8R8G8B8,rp,destx, desty + y, width, 1);
+        WritePixelArray((uint8 *)buf,0,0,width *4, PIXF_NATIVE_ARGB,rp,destx, desty + y, width, 1);
       }
 
       FreeVec(buf);

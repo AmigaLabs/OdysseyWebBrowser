@@ -112,7 +112,7 @@ void fontconfig_testcache(void)
     //kprintf("[fontcache thread] doing stuff\n");
 
 #if !USE_SHARED_FONTCONFIG
-#if !OS(AROS)
+#if !OS(AROS) && !(defined(__amigaos4__) && defined(__arm__)) // ARiAOS4's fontconfig has no progress hook
    fontconfig_progress_callback = myfontconfig_progress_callback;
 #else
    myfontconfig_progress_callback(1, 2, "FONTS:Loading");

@@ -9,7 +9,22 @@ set(OdysseyWebBrowser_INCLUDE_DIRECTORIES
     "${DERIVED_SOURCES_WEBCORE_DIR}"
 )
 
-if (AmigaOS4)
+if (ARiAOS4_ARM)
+# ARiAOS4 on ARM: arm-clib4-g++ links clib4, libstdc++ and pthreads itself.
+set(OdysseyWebBrowser_LIBRARIES
+    -Wl,--start-group JavaScriptCore WebKitLegacy WebCore PAL WTF -Wl,--end-group
+    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=memalign,--wrap=free,--wrap=malloc_usable_size
+    -Wl,--start-group
+    -lcairo -lpixman-1 -lfontconfig -lexpat -lharfbuzz-icu -lharfbuzz -lfreetype
+    -lwoff2dec -lwoff2common -lbrotlidec -lbrotlicommon
+    -lwebpdemux -lwebp -lsharpyuv -ljpeg -lpng16 -lopenjp2 -llcms2 -lhyphen
+    -lcurl -lnghttp2 -lpsl -lssl -lcrypto
+    -lgcrypt -lgpg-error -ltasn1
+    -licui18n -licuuc -licudata
+    -lsqlite3 -lexslt -lxslt -lxml2 -llzma -lz
+    -Wl,--end-group
+)
+elseif (AmigaOS4)
 set(OdysseyWebBrowser_LIBRARIES
     # TEMP: one group so static-library cycles (WebKitLegacy <-> WTF/WebCore) resolve on AmigaOS
     -Wl,--start-group JavaScriptCore WebKitLegacy WebCore PAL WTF -Wl,--end-group

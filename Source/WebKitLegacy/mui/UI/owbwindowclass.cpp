@@ -2397,6 +2397,28 @@ DEFSMETHOD(OWBWindow_UpdateTitle)
 #else        
         snprintf(data->windowtitle, sizeof(data->windowtitle), "Odyssey: %s", msg->title);
 #endif
+#if defined(__ARIAOS4__)
+        {
+            /* The title is UTF-8 here (WebViewPrivate updateTitle): a cut must not leave half a character at the end. */
+            size_t n = strlen(data->windowtitle);
+
+            if(n == sizeof(data->windowtitle) - 1)
+            {
+                size_t start = n;
+
+                while(start > 0 && (((unsigned char) data->windowtitle[start - 1]) & 0xC0) == 0x80)
+                    start--;
+                if(start > 0 && ((unsigned char) data->windowtitle[start - 1]) >= 0xC0)
+                {
+                    unsigned char lead = (unsigned char) data->windowtitle[start - 1];
+                    size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+
+                    if(n - (start - 1) < need)
+                        data->windowtitle[start - 1] = '\0';
+                }
+            }
+        }
+#endif
         set(obj, MUIA_Window_Title, data->windowtitle);
     }
 
@@ -3133,7 +3155,9 @@ static void completion_thread_start(void* p)
 
             methodstack_push(data->lv_completion, 3, MUIM_Set, MA_HistoryList_Complete, TRUE);
             methodstack_push(data->lv_completion, 3, MUIM_Set, MUIA_List_Quiet, TRUE);
-            //methodstack_push(data->lv_completion, 1, MUIM_List_Clear);
+            /* The old entries go here, in the same quiet batch as the new ones: cleared at the key press, the list showed
+             * empty and then full again at every key typed (a flicker). */
+            methodstack_push(data->lv_completion, 1, MUIM_List_Clear);
 
             for(unsigned int i = 0; i < matching_list.size() && !data->abort_completion; i++)
             {
@@ -3163,6 +3187,11 @@ static void completion_thread_start(void* p)
             }
         }
     }
+    else if(data->completion_mode_popup && !data->abort_completion)
+    {
+        /* Nothing matches any more: the entries of the previous key go. */
+        methodstack_push(data->lv_completion, 1, MUIM_List_Clear);
+    }
 
     free(url);
 }
@@ -3185,11 +3214,15 @@ DEFSMETHOD(OWBWindow_AutoComplete)
 
         if(data->completion_mode_popup)
         {
-            /* Open history listview and focus to string again */
-            DoMethod(data->lv_completion, MUIM_List_Clear);
-            DoMethod((Object *) getv(data->addressbargroup, MA_AddressBarGroup_PopString), MUIM_Popstring_Open);
-            set(obj, MUIA_Window_Activate, TRUE);
-            set(obj, MUIA_Window_ActiveObject, (Object *) getv(data->addressbargroup, MUIA_Popstring_String));
+            /* Open history listview and focus to string again. Only when it is not open yet: the completion thread replaces
+             * the entries in one quiet batch, and opening, clearing and reactivating at every key made it flicker. */
+            if(!getv(data->lv_completion, MA_HistoryList_Opened))
+            {
+                DoMethod(data->lv_completion, MUIM_List_Clear);
+                DoMethod((Object *) getv(data->addressbargroup, MA_AddressBarGroup_PopString), MUIM_Popstring_Open);
+                set(obj, MUIA_Window_Activate, TRUE);
+                set(obj, MUIA_Window_ActiveObject, (Object *) getv(data->addressbargroup, MUIA_Popstring_String));
+            }
         }
 
         if(data->completion_thread)

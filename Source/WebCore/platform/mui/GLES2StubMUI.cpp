@@ -4,7 +4,8 @@
  */
 
 #include "config.h"
-#include <interfaces/ogles2.h>
+// Only the pointer is needed; ARiAOS4 on ARM has no ogles2.library headers.
+struct OGLES2IFace;
 
 // shortcut: GL is not available on MUI (accelerated compositing off), revert to libGLESv2.a when GLES2.library is installed
 struct OGLES2IFace* IOGLES2 = nullptr;

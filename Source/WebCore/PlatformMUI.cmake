@@ -92,6 +92,10 @@ list(APPEND WebCore_SOURCES
     #platform/text/TextCodecICU.cpp
     #platform/text/TextEncodingDetectorICU.cpp
 )
+if (ARiAOS4_ARM)
+    list(APPEND WebCore_SOURCES platform/mui/GLStubsARiAOS4.c)
+endif ()
+
 
 if (ENABLE_VIDEO AND ENABLE_VIDEO_TRACK)
     list(APPEND WebCore_SOURCES

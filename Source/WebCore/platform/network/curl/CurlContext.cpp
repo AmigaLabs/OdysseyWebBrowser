@@ -142,7 +142,16 @@ CurlContext::CurlContext()
     if (auto value = envVar.readAs<unsigned>("WEBKIT_CURL_CONNECT_TIMEOUT"))
         m_connectTimeout = Seconds(*value);
 
+#if PLATFORM(MUI) && defined(__ARIAOS4__)
+    // Keep finished connections for reuse. Left to libcurl the pool
+    // follows the number of transfers running, so between a speed test's
+    // requests it shrank and closed connections the next request then had
+    // to open again: a TCP and TLS handshake each time, and a lost SYN on
+    // the way costs seconds.
+    long maxConnects { 64 };
+#else
     long maxConnects { CurlDefaultMaxConnects };
+#endif
     long maxTotalConnections { CurlDefaultMaxTotalConnections };
     long maxHostConnections { CurlDefaultMaxHostConnections };
 
@@ -615,12 +624,11 @@ void CurlHandle::removeRequestHeader(const String& name)
 
 void CurlHandle::appendRequestHeader(const String& header)
 {
-    bool needToEnable = m_requestHeaders.isEmpty();
-
     m_requestHeaders.append(header);
 
-    if (needToEnable)
-        enableRequestHeaders();
+    // libcurl 8.24 copies the list when CURLOPT_HTTPHEADER is set: a header
+    // appended afterwards is never sent. Hand it the whole list again.
+    enableRequestHeaders();
 }
 
 void CurlHandle::enableRequestHeaders()

@@ -224,6 +224,14 @@ private:
     // setter/getter above.
     bool m_isHandlePaused { false };
 
+#if PLATFORM(MUI) && defined(__ARIAOS4__)
+    // Data received on the worker thread and not yet handed to the main
+    // thread; see didReceiveData().
+    Lock m_pendingDataLock;
+    Vector<uint8_t> m_pendingData WTF_GUARDED_BY_LOCK(m_pendingDataLock);
+    bool m_pendingDataPosted WTF_GUARDED_BY_LOCK(m_pendingDataLock) { false };
+#endif
+
     Lock m_downloadMutex;
     bool m_isEnabledDownloadToFile { false };
     bool m_deletesDownloadFileOnCancelOrError { false };
