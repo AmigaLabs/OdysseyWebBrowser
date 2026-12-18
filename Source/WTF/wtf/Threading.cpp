@@ -125,6 +125,15 @@ static std::optional<size_t> stackSize(ThreadType threadType)
 #else
         return 4 * MB;
 #endif
+#elif PLATFORM(MUI) && defined(__ARIAOS4__)
+    // A thread would otherwise get the 20 MB $STACK of the program's main
+    // process, in RAM that is never paged out: a few hundred MB on a heavy
+    // page. Without a JIT, JavaScript runs on CLoopStack, which is not this
+    // stack, and JSC stops a deep native recursion at the thread's real bounds
+    // (tc_SPLower/tc_SPUpper, see StackBounds.cpp).
+    if (threadType == ThreadType::JavaScript)
+        return 4 * MB;
+    return 2 * MB;
 #else
     UNUSED_PARAM(threadType);
 #endif
