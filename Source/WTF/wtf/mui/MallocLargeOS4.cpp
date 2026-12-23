@@ -80,6 +80,20 @@ inline void untrack(size_t) { }
 inline size_t statSize(void*) { return 0; }
 #endif
 
+// Every large block is on this list, its links at the start of what AllocVec returned: the system does not take
+// back what a program that ends still holds, so the last destructor does (giveBackAll).
+struct LargeLink {
+    LargeLink* prev;
+    LargeLink* next;
+    uint32_t pad[2];
+};
+static_assert(sizeof(LargeLink) == 16, "links must be 16 bytes");
+LargeLink* s_large;
+std::atomic<bool> s_givenBack { false }; // giveBackAll has run: what it freed must not be freed again
+
+void slabLock();
+void slabUnlock();
+
 inline Header* largeHeader(void* p)
 {
     auto* h = reinterpret_cast<Header*>(static_cast<char*>(p) - sizeof(Header));
@@ -90,18 +104,26 @@ void* largeAlloc(size_t size, size_t alignment, bool clear)
 {
     if (alignment < 16)
         alignment = 16;
-    size_t total = size + alignment + sizeof(Header);
+    size_t total = size + alignment + sizeof(Header) + sizeof(LargeLink);
     if (total < size)
         return nullptr;
     char* base = static_cast<char*>(AllocVec(total, MEMF_SHARED | (clear ? MEMF_CLEAR : 0)));
     if (!base)
         return nullptr;
-    uintptr_t p = (reinterpret_cast<uintptr_t>(base) + sizeof(Header) + alignment - 1) & ~(uintptr_t)(alignment - 1);
+    uintptr_t p = (reinterpret_cast<uintptr_t>(base) + sizeof(LargeLink) + sizeof(Header) + alignment - 1) & ~(uintptr_t)(alignment - 1);
     auto* h = reinterpret_cast<Header*>(p - sizeof(Header));
     h->magic = Magic;
     h->check = Magic ^ PointerMask ^ static_cast<uint32_t>(p);
     h->base = base;
     h->size = size;
+    auto* link = reinterpret_cast<LargeLink*>(base);
+    link->prev = nullptr;
+    slabLock();
+    link->next = s_large;
+    if (s_large)
+        s_large->prev = link;
+    s_large = link;
+    slabUnlock();
     track(size);
 #if OWB_MEM_STATS
     s_largeLive.fetch_add(size, std::memory_order_relaxed);
@@ -118,6 +140,15 @@ void largeFree(Header* h)
     s_largeCount.fetch_sub(1, std::memory_order_relaxed);
 #endif
     void* base = h->base;
+    auto* link = static_cast<LargeLink*>(base);
+    slabLock();
+    if (link->prev)
+        link->prev->next = link->next;
+    else
+        s_large = link->next;
+    if (link->next)
+        link->next->prev = link->prev;
+    slabUnlock();
     h->magic = 0; // a stale pointer can no longer be mistaken for a live large block
     FreeVec(base);
 }
@@ -180,7 +211,7 @@ void slabLock()
     ObtainSemaphore(&s_slab.lock);
 }
 
-inline void slabUnlock() { ReleaseSemaphore(&s_slab.lock); }
+void slabUnlock() { ReleaseSemaphore(&s_slab.lock); }
 
 inline int slabClass(size_t alignment, size_t n)
 {
@@ -366,6 +397,26 @@ size_t slabSize(void* p)
     return n;
 }
 
+// The program's end: after every other destructor (the lowest priority a program may use), and so after the threads
+// were joined. What is still allocated goes back to the system.
+__attribute__((destructor(101), used)) void giveBackAll()
+{
+    if (s_slabReady.load(std::memory_order_acquire) != 2)
+        return;
+    slabLock();
+    s_givenBack.store(true, std::memory_order_release);
+    while (LargeLink* link = s_large) {
+        s_large = link->next;
+        FreeVec(link);
+    }
+    for (unsigned i = 0; i < s_slab.count; i++)
+        FreeVec(s_slab.table[i]->base);
+    s_slab.count = 0;
+    memset(s_slab.avail, 0, sizeof(s_slab.avail));
+    memset(s_slab.spare, 0, sizeof(s_slab.spare));
+    slabUnlock();
+}
+
 } // namespace
 
 #if OWB_MEM_STATS
@@ -413,6 +464,8 @@ void __wrap_free(void* p)
         return;
     if (slabFree(p))
         return;
+    if (s_givenBack.load(std::memory_order_acquire) && (slabCandidate(p) || largeHeader(p)))
+        return; // a late free at the very end of the program, of memory already given back
     if (auto* h = largeHeader(p)) {
         largeFree(h);
         return;
