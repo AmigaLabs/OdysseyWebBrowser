@@ -1404,12 +1404,19 @@ DEFMMETHOD(Show)
     if (!data->rp_offscreen.BitMap)
     {
         ULONG flags = BMF_MINPLANES | BMF_CLEAR;
+#if defined(__ARIAOS4__) && defined(__arm__)
+        /* In system memory. The page is drawn by the processor, which reaches the board's memory slowly, and the
+           board's copy from there to the window is fast only when both sides are aligned alike: 2 ms or 100 ms for
+           a whole page, depending on where the window is. From system memory it is 11 ms wherever the window is. */
+        data->rp_offscreen.BitMap = AllocBitMap(data->width, data->height, 32, flags, NULL);
+#else
         if(!lowVideoMemoryProfile)
         {
             flags |= BMF_DISPLAYABLE;
         }
 
         data->rp_offscreen.BitMap = AllocBitMap(data->width, data->height, 32, flags, obm);
+#endif
     }
 #endif
 
