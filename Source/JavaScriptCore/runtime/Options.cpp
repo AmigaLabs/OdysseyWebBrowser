@@ -606,7 +606,7 @@ static void overrideDefaults()
     Options::numberOfFTLCompilerThreads() = std::min<unsigned>(3, kernTCSMAwareNumberOfProcessorCores());
 #endif
 
-#if OS(LINUX) && CPU(ARM)
+#if (OS(LINUX) || OS(AMIGAOS)) && CPU(ARM)
     Options::maximumFunctionForCallInlineCandidateBytecodeCostForDFG() = 77;
     Options::maximumOptimizationCandidateBytecodeCost() = 42403;
     Options::maximumFunctionForClosureCallInlineCandidateBytecodeCostForDFG() = 68;
@@ -801,7 +801,7 @@ void Options::notifyOptionsChanged()
 #endif
 #endif
 
-#if !CPU(ARM64)
+#if !CPU(ARM64) && !CPU(ARM_THUMB2)
     Options::useRandomizingExecutableIslandAllocation() = false;
 #endif
 
