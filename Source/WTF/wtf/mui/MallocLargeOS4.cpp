@@ -462,10 +462,12 @@ void __wrap_free(void* p)
 {
     if (!p)
         return;
+    // The program is ending and its large memory is gone: nothing says any more what 'p' was (its header may be
+    // another program's memory by now), and the C library takes back its own heap by itself.
+    if (s_givenBack.load(std::memory_order_acquire))
+        return;
     if (slabFree(p))
         return;
-    if (s_givenBack.load(std::memory_order_acquire) && (slabCandidate(p) || largeHeader(p)))
-        return; // a late free at the very end of the program, of memory already given back
     if (auto* h = largeHeader(p)) {
         largeFree(h);
         return;
