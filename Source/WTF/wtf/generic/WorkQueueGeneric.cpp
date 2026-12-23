@@ -53,8 +53,10 @@ void WorkQueueBase::platformInitialize(ASCIILiteral name, Type, QOS qos)
 
 void WorkQueueBase::platformInvalidate()
 {
-    if (m_runLoop) {
-        Ref<RunLoop> protector(*m_runLoop);
+    // The queue's thread owns the RunLoop and frees it when it stops, so a queue shut down
+    // before it is destroyed must not reach for it a second time.
+    if (auto* runLoop = std::exchange(m_runLoop, nullptr)) {
+        Ref<RunLoop> protector(*runLoop);
         protector->stop();
         protector->dispatch([] {
             RunLoop::current().stop();
@@ -64,6 +66,8 @@ void WorkQueueBase::platformInvalidate()
 
 void WorkQueueBase::dispatch(Function<void()>&& function)
 {
+    if (!m_runLoop)
+        return; // Shut down.
     m_runLoop->dispatch([protectedThis = Ref { *this }, function = WTFMove(function)] {
         function();
     });
@@ -71,6 +75,8 @@ void WorkQueueBase::dispatch(Function<void()>&& function)
 
 void WorkQueueBase::dispatchAfter(Seconds delay, Function<void()>&& function)
 {
+    if (!m_runLoop)
+        return; // Shut down.
     m_runLoop->dispatchAfter(delay, [protectedThis = Ref { *this }, function = WTFMove(function)] {
         function();
     });

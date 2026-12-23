@@ -423,6 +423,13 @@ static ALWAYS_INLINE JITReservation initializeJITPageReservation()
     };
 
     reservation.pageReservation = tryCreatePageReservation(reservation.size);
+#if OS(AMIGAOS)
+    // The pool is one block of physical memory: where none that large is left, a smaller one serves.
+    while (!reservation.pageReservation && reservation.size > 8 * MB) {
+        reservation.size /= 2;
+        reservation.pageReservation = tryCreatePageReservation(reservation.size);
+    }
+#endif
 
     if (Options::verboseExecutablePoolAllocation())
         dataLog(getpid(), ": Got executable pool reservation at ", RawPointer(reservation.pageReservation.base()), "...", RawPointer(reservation.pageReservation.end()), ", while I'm at ", RawPointer(reinterpret_cast<void*>(initializeJITPageReservation)), "\n");

@@ -34,6 +34,9 @@
 #include <wtf/MathExtras.h>
 #include <wtf/Mmap.h>
 #include <wtf/PageBlock.h>
+#if OS(AMIGAOS)
+#include <wtf/Lock.h>
+#endif
 #include <wtf/SafeStrerror.h>
 #include <wtf/text/CString.h>
 
@@ -55,9 +58,87 @@
 
 namespace WTF {
 
+#if OS(AMIGAOS)
+// Page-aligned blocks, and the executable ones the JIT writes its code
+// into, come from the system allocator; a few are live at once. A part of
+// one given back is kept until the whole block is.
+struct AmigaBlock { void* start; size_t size; };
+static AmigaBlock s_amigaBlocks[64];
+static Lock s_amigaBlocksLock;
+
+extern "C" void* wtfAllocAligned(size_t, size_t, int);
+extern "C" void wtfFreeAligned(void*);
+
+static void* amigaReserve(size_t bytes, size_t alignment, bool executable)
+{
+    void* p = wtfAllocAligned(bytes, alignment, executable);
+    if (!p)
+        return nullptr;
+    Locker locker { s_amigaBlocksLock };
+    for (auto& block : s_amigaBlocks) {
+        if (!block.start) {
+            block = { p, bytes };
+            return p;
+        }
+    }
+    wtfFreeAligned(p);
+    return nullptr;
+}
+
+// TRUE when address lies in such a block (and the block is freed when the
+// whole of it is given back).
+static bool amigaRelease(void* address, size_t bytes)
+{
+    void* toFree = nullptr;
+    {
+        Locker locker { s_amigaBlocksLock };
+        for (auto& block : s_amigaBlocks) {
+            auto* start = static_cast<uint8_t*>(block.start);
+            auto* a = static_cast<uint8_t*>(address);
+            if (start && a >= start && a < start + block.size) {
+                if (a == start && bytes >= block.size) {
+                    toFree = block.start;
+                    block = { nullptr, 0 };
+                }
+                break;
+            }
+            if (start && a == start)
+                break;
+        }
+        if (!toFree) {
+            for (auto& block : s_amigaBlocks) {
+                auto* start = static_cast<uint8_t*>(block.start);
+                auto* a = static_cast<uint8_t*>(address);
+                if (start && a >= start && a < start + block.size)
+                    return true;
+            }
+            return false;
+        }
+    }
+    wtfFreeAligned(toFree);
+    return true;
+}
+
+// The system does not take memory back from a program that ends, and the
+// JIT's pool lives until then. This stands before the C library's own
+// destructor, so it runs after it, when every thread has been joined.
+static __attribute__((destructor, used)) void amigaReleaseAll()
+{
+    for (auto& block : s_amigaBlocks) {
+        if (block.start)
+            wtfFreeAligned(block.start);
+        block = { nullptr, 0 };
+    }
+}
+#endif
+
 void* OSAllocator::tryReserveAndCommit(size_t bytes, Usage usage, bool writable, bool executable, bool jitCageEnabled, bool includesGuardPages)
 {
-#if OS(MORPHOS) || OS(AMIGAOS)
+#if OS(AMIGAOS)
+    if (executable)
+        return amigaReserve(bytes, pageSize(), true);
+    return malloc(bytes);
+#elif OS(MORPHOS)
     return malloc(bytes);
 #else
     // All POSIX reservations start out logically committed.
@@ -166,6 +247,12 @@ void* OSAllocator::tryReserveUncommittedAligned(size_t bytes, size_t alignment, 
 #endif
 
     return aligned;
+#elif OS(AMIGAOS)
+    UNUSED_PARAM(usage);
+    UNUSED_PARAM(writable);
+    UNUSED_PARAM(jitCageEnabled);
+    UNUSED_PARAM(includesGuardPages);
+    return amigaReserve(bytes, alignment, executable);
 #else
 #if HAVE(MAP_ALIGNED)
 #ifndef MAP_NORESERVE
@@ -267,7 +354,10 @@ void OSAllocator::hintMemoryNotNeededSoon(void* address, size_t bytes)
 
 void OSAllocator::releaseDecommitted(void* address, size_t bytes)
 {
-#if OS(MORPHOS) || OS(AMIGAOS)
+#if OS(AMIGAOS)
+    if (!amigaRelease(address, bytes))
+        free(address);
+#elif OS(MORPHOS)
     free(address);
 #else
     int result = munmap(address, bytes);

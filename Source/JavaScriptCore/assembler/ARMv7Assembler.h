@@ -36,6 +36,10 @@
 #include <wtf/Vector.h>
 #include <stdint.h>
 
+#if OS(AMIGAOS)
+extern "C" void wtfCacheFlush(void*, size_t);
+#endif
+
 namespace JSC {
 
 namespace RegisterNames {
@@ -2840,6 +2844,8 @@ public:
             linuxPageFlush(current, current + page);
 
         linuxPageFlush(current, end);
+#elif OS(AMIGAOS)
+        wtfCacheFlush(code, size);
 #else
 #error "The cacheFlush support is missing on this platform."
 #endif

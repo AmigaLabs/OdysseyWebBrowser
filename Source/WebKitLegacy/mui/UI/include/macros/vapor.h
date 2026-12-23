@@ -28,6 +28,16 @@
 #define findmenu FINDMENU // obsolete
 #define DOSUPER DoSuperMethodA(cl,obj,(Msg)msg)
 
+/*
+ * A function handed to the system (dispatcher, hook) is ARM code even in a Thumb
+ * build: the kernel takes an odd entry address, as Thumb functions have, for 68k code.
+ */
+#if defined(__thumb__)
+#define SYSTEM_ENTRY __attribute__((target("arm")))
+#else
+#define SYSTEM_ENTRY
+#endif
+
 /* Dispatcher */
 
 /*
@@ -68,7 +78,7 @@
         switch (msg->MethodID) \
         {
 #elif defined(__amigaos4__)
-#define BEGINMTABLE static ULONG dispatch(struct IClass *cl, Object *obj, Msg msg){switch(msg->MethodID){
+#define BEGINMTABLE static ULONG SYSTEM_ENTRY dispatch(struct IClass *cl, Object *obj, Msg msg){switch(msg->MethodID){
 #else
 #define BEGINMTABLE static ULONG dispatch( __reg(a0, struct IClass *cl), __reg(a2, Object *obj), __reg(a1, Msg msg)){switch(msg->MethodID){
 #endif
@@ -296,9 +306,9 @@
 
 #ifdef __amigaos4__
 #define MUI_HOOK(n, y, z) \
-	static LONG n##_func(struct Hook *h, y, z); \
+	static LONG SYSTEM_ENTRY n##_func(struct Hook *h, y, z); \
 	static struct Hook n##_hook = { { 0, 0}, (HOOKFUNC)n##_func, NULL, 0 }; \
-	static LONG n##_func(struct Hook *h, y, z)
+	static LONG SYSTEM_ENTRY n##_func(struct Hook *h, y, z)
 #else
 #define MUI_HOOK(n, y, z) \
     static LONG ASM SAVEDS n##_func(__reg(a0, struct Hook *h), __reg(a2, y), __reg(a1, z)); \

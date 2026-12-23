@@ -102,7 +102,9 @@
 #include <WebCore/MemoryCache.h>
 #include "MemoryProbeMUI.h" // memory diagnostics (OWB_MEMORY_DEBUG)
 #include <WebCore/MemoryRelease.h>
+#if !defined(__ARIAOS4__) // used only by code compiled out below
 #include "JITWorklist.h"
+#endif
 #include <WebCore/CommonVM.h>
 #include "DataURLDecoder.h"
 #include <WebCore/BlobRegistryImpl.h>
@@ -520,7 +522,7 @@ enum
 
 #if OS(MORPHOS)
 #define REXXHOOK(name, param)    static const struct Hook name = { { NULL, NULL }, (HOOKFUNC)&RexxEmul, NULL, (APTR)(param) }
-static LONG Rexx(void);
+static LONG SYSTEM_ENTRY Rexx(void);
 static const struct EmulLibEntry RexxEmul = { TRAP_LIB, 0, (void (*)())&Rexx };
 #elif OS(AROS)
 AROS_UFP3
@@ -533,7 +535,7 @@ AROS_UFP3
 #define REXXHOOK(name, param)   static const struct Hook name = { { NULL, NULL }, (APTR)&Rexx, NULL, (APTR)(param) };
 #elif OS(AMIGAOS)
 #define REXXHOOK(name, param)	static const struct Hook name = { { NULL, NULL }, (HOOKFUNC)&Rexx, NULL, (APTR)(param) }
-static LONG Rexx(struct Hook *h,Object * obj,	IPTR *params);
+static LONG SYSTEM_ENTRY Rexx(struct Hook *h,Object * obj,	IPTR *params);
 #endif
 REXXHOOK(RexxHookA, REXX_PRINT);
 REXXHOOK(RexxHookB, REXX_ABOUT);
@@ -584,7 +586,7 @@ static const struct MUI_Command rexxcommands[] =
 };
 
 #if OS(MORPHOS)
-static LONG Rexx(void)
+static LONG SYSTEM_ENTRY Rexx(void)
 {
     struct Data *data;
     struct Hook *h = (struct Hook *)REG_A0;
@@ -603,7 +605,7 @@ AROS_UFH3
 {
     AROS_USERFUNC_INIT
 #elif OS(AMIGAOS)
-static LONG Rexx(struct Hook *h, Object * obj, IPTR *params)
+static LONG SYSTEM_ENTRY Rexx(struct Hook *h, Object * obj, IPTR *params)
 {   
 #endif
     Object *window = (Object *) getv(obj, MA_OWBApp_ActiveWindow);
@@ -2660,9 +2662,8 @@ void prefs_update(Object *obj, struct Data *data)
         JSC::Options::useFTLJIT()           = false;
         JSC::Options::useRegExpJIT()        = false;
     }
-    else
+    else if (JSC::Options::useJIT()) // JSC::initialize() clears it without memory for the code, and with JSC_useJIT=0
     {
-        JSC::Options::useJIT()              = true;
         JSC::Options::useBaselineJIT()      = true;
         JSC::Options::useDFGJIT()           = true;
         /* On 2.24 code base, not using FTL give slight better results in benchmars */

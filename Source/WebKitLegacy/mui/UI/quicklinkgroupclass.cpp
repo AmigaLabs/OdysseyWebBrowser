@@ -112,7 +112,7 @@ static void doset(Object *obj, struct Data *data, struct TagItem *tags)
     NEXTTAG
 }
 
-static ULONG LayoutFonc( struct Hook *hook, Object *obj, struct MUI_LayoutMsg *lm )
+static ULONG SYSTEM_ENTRY LayoutFonc( struct Hook *hook, Object *obj, struct MUI_LayoutMsg *lm )
 {
     struct Data *data=NULL;
     

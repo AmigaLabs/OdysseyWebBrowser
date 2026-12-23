@@ -80,6 +80,10 @@
 
 #if ENABLE(JIT) && CALLING_CONVENTION_IS_STDCALL
 #define JIT_OPERATION_ATTRIBUTES CDECL
+#elif ENABLE(JIT) && CPU(ARM_THUMB2) && !CPU(ARM_HARDFP) && OS(AMIGAOS)
+/* The JIT passes and takes doubles in VFP registers: the functions it calls
+ * use that convention in a program whose own is soft-float. */
+#define JIT_OPERATION_ATTRIBUTES __attribute__((pcs("aapcs-vfp")))
 #elif OS(WINDOWS)
 #define JIT_OPERATION_ATTRIBUTES SYSV_ABI
 #else

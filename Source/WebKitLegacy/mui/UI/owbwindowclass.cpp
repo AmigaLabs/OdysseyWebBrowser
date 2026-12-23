@@ -272,12 +272,12 @@ static void setup_scrollbars_notifications(Object *browser, Object *vbar, Object
 
 #if OS(MORPHOS)
 /* Handle appwindow messages */
-static LONG AppMsgFunc(void)
+static LONG SYSTEM_ENTRY AppMsgFunc(void)
 {
     struct AppMessage **x = (struct AppMessage **) REG_A1;
     Object *window = (Object *) REG_A2;
 #elif OS(AMIGAOS)
-static LONG AppMsgFunc(struct Hook *h,Object *window, AppMessage **x)
+static LONG SYSTEM_ENTRY AppMsgFunc(struct Hook *h,Object *window, AppMessage **x)
 {    
 #endif    
     struct WBArg *ap;

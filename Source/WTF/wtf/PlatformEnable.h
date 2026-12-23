@@ -637,6 +637,9 @@
 #if !defined(ENABLE_JIT)
 #define ENABLE_JIT 1
 #endif
+#elif CPU(ARM_THUMB2) && defined(__VFP_FP__) && OS(AMIGAOS)
+/* ARiAOS4 on ARMv7: the functions the JIT calls take the VFP convention
+ * (JIT_OPERATION_ATTRIBUTES), so the JIT is left as the build asked. */
 #else
 /* Disable JIT on all other 32bit architectures. */
 #undef ENABLE_JIT

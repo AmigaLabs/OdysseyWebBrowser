@@ -54,7 +54,7 @@ extern Object *app;
 #define D(x)
 #define LOC(a,b) (b)
 
-static ULONG LayoutFonc( struct Hook *hook, Object *obj, struct MUI_LayoutMsg *lm )
+static ULONG SYSTEM_ENTRY LayoutFonc( struct Hook *hook, Object *obj, struct MUI_LayoutMsg *lm )
 {
     //struct Data *data=NULL;
     

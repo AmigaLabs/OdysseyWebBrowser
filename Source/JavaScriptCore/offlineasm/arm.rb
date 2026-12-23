@@ -831,7 +831,7 @@ class Instruction
                 $asm.puts "blx #{operands[0].armOperand}"
             end
         when "break"
-            $asm.puts "udf #0"
+            $asm.puts ".inst.n 0xde00" # udf #0, spelled for assemblers that lack the mnemonic
         when "ret"
             $asm.puts "bx lr"
         when "cieq", "cpeq", "cbeq"
@@ -968,6 +968,12 @@ class Instruction
             $asm.puts "#{offsetLabel}:"
             $asm.puts "add #{dest.armOperand}, pc, #{dest.armOperand}"
             $asm.puts "ldr #{dest.armOperand}, [#{dest.armOperand}, #{temp.armOperand}]"
+
+            # A program loaded at a place of its own, relocated as it is
+            # loaded: the address itself.
+            $asm.putStr("#elif OS(AMIGAOS)")
+            $asm.puts "movw #{dest.armOperand}, #:lower16:#{operands[0].asmLabel}"
+            $asm.puts "movt #{dest.armOperand}, #:upper16:#{operands[0].asmLabel}"
 
             # Throw a compiler error everywhere else.
             $asm.putStr("#else")

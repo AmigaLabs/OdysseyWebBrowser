@@ -29,7 +29,7 @@ else ()
   SET(MUI_SDK /usr/ppc-amigaos/SDK/MUI_5.0/C/include)
 endif ()
 
-SET(ODY_COMMON "-I${CMAKE_CURRENT_LIST_DIR}/ariaos4-include -O2 -DNDEBUG -DUSE_CAIRO -DCAIRO_HAS_FC_FONT -D_GNU_SOURCE -D__USE_INLINE__ -Wno-ignored-attributes -Wno-cast-align -Wno-psabi -I${MUI_SDK} -I${LOCALSDK}/include")
+SET(ODY_COMMON "-mthumb -mfloat-abi=softfp -mfpu=vfpv4 -I${CMAKE_CURRENT_LIST_DIR}/ariaos4-include -O2 -DNDEBUG -DUSE_CAIRO -DCAIRO_HAS_FC_FONT -D_GNU_SOURCE -D__USE_INLINE__ -Wno-ignored-attributes -Wno-cast-align -Wno-psabi -I${MUI_SDK} -I${LOCALSDK}/include")
 SET(CMAKE_CXX_FLAGS "${ODY_COMMON} -fpermissive -Wwrite-strings -Wno-unused-but-set-parameter -Wno-unused-parameter")
 SET(CMAKE_C_FLAGS "${ODY_COMMON}")
 SET(CMAKE_CXX_FLAGS_RELEASE "")

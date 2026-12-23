@@ -662,7 +662,7 @@ static void clipboardClose(struct IOClipReq *ior)
 static struct Hook changeHook;
 static struct IOClipReq *clipReq;
 
-ULONG clipHook (struct Hook * h, VOID * o, struct ClipHookMsg * msg)
+ULONG SYSTEM_ENTRY clipHook (struct Hook * h, VOID * o, struct ClipHookMsg * msg)
 {
 #if !OS(AMIGAOS)
     Pasteboard::createForGlobalSelection()->clear();

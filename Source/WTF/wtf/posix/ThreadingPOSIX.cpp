@@ -633,6 +633,11 @@ void Thread::deleteTLSKey()
 #if !HAVE(FAST_TLS)
 void Thread::initializeTLSKey()
 {
+#if OS(AMIGAOS)
+    // A Shell runs its commands in its own process: tc_UserData may still hold the
+    // Thread of the WebKit program that ran before this one, freed with it.
+    FindTask(NULL)->tc_UserData = nullptr;
+#endif
     threadSpecificKeyCreate(&s_key, destructTLS);
 }
 #endif
