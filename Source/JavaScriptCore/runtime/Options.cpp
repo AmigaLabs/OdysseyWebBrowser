@@ -1001,6 +1001,11 @@ void Options::notifyOptionsChanged()
     Options::useWasmFastMemory() = false;
 #endif
 
+#if OS(AMIGAOS)
+    // Nothing turns a bad memory access into a signal here: every access is checked by the code itself.
+    Options::useWasmFaultSignalHandler() = false;
+#endif
+
     // Do range checks where needed and make corrections to the options:
     ASSERT(Options::thresholdForOptimizeAfterLongWarmUp() >= Options::thresholdForOptimizeAfterWarmUp());
     ASSERT(Options::thresholdForOptimizeAfterWarmUp() >= 0);

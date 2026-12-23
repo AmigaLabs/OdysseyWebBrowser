@@ -2572,6 +2572,11 @@ public:
 
     Jump branch32(RelationalCondition cond, RegisterID left, Address right)
     {
+        if (left == ARMRegisters::sp) {
+            // The compare below moves sp into addressTempRegister, so the other value must not be there.
+            load32(right, dataTempRegister);
+            return branch32(cond, left, dataTempRegister);
+        }
         load32(right, addressTempRegister);
         return branch32(cond, left, addressTempRegister);
     }

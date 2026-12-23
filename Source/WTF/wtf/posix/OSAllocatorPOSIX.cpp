@@ -27,6 +27,7 @@
 #include <wtf/OSAllocator.h>
 
 #include <errno.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <wtf/Assertions.h>
 #include <wtf/DataLog.h>
@@ -137,7 +138,12 @@ void* OSAllocator::tryReserveAndCommit(size_t bytes, Usage usage, bool writable,
 #if OS(AMIGAOS)
     if (executable)
         return amigaReserve(bytes, pageSize(), true);
-    return malloc(bytes);
+    // Callers count on zeroed pages, as mmap gives them: WebAssembly memories and
+    // resizable ArrayBuffers would otherwise show scripts what was there before.
+    void* result = malloc(bytes);
+    if (result)
+        memset(result, 0, bytes);
+    return result;
 #elif OS(MORPHOS)
     return malloc(bytes);
 #else

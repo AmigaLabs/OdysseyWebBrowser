@@ -63,6 +63,7 @@ static constexpr bool verbose = false;
 
 static SignalAction trapHandler(Signal signal, SigInfo& sigInfo, PlatformRegisters& context)
 {
+#if HAVE(MACHINE_CONTEXT)
     RELEASE_ASSERT(signal == Signal::AccessFault);
 
     auto instructionPointer = MachineContext::instructionPointer(context);
@@ -122,6 +123,11 @@ static SignalAction trapHandler(Signal signal, SigInfo& sigInfo, PlatformRegiste
             }
         }
     }
+#else
+    UNUSED_PARAM(signal);
+    UNUSED_PARAM(sigInfo);
+    UNUSED_PARAM(context);
+#endif
     return SignalAction::NotHandled;
 }
 
@@ -135,7 +141,9 @@ void activateSignalingMemory()
         if (!Options::useWasmFaultSignalHandler())
             return;
 
+#if HAVE(MACHINE_CONTEXT)
         activateSignalHandlersFor(Signal::AccessFault);
+#endif
     });
 }
 
@@ -152,9 +160,11 @@ void prepareSignalingMemory()
 #if CPU(ARM64E) && HAVE(HARDENED_MACH_EXCEPTIONS)
         presignedTrampoline = g_wtfConfig.signalHandlers.presignReturnPCForHandler(LLInt::getCodePtr<NoPtrTag>(wasm_throw_from_fault_handler_trampoline_reg_instance));
 #endif
+#if HAVE(MACHINE_CONTEXT)
         addSignalHandler(Signal::AccessFault, [] (Signal signal, SigInfo& sigInfo, PlatformRegisters& ucontext) {
             return trapHandler(signal, sigInfo, ucontext);
         });
+#endif
     });
 }
     
