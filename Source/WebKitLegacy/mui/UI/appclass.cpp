@@ -124,6 +124,10 @@ extern void shutdownGlobalFTLWorklist();
 #include <unistd.h>
 #include <cstdio>
 #include <string.h>
+#if defined(__ARIAOS4__)
+#include <wtf/DateMath.h>
+#include <interfaces/timezone.h>
+#endif
 
 /* System */
 #if OS(AMIGAOS)
@@ -1011,6 +1015,61 @@ static void TimerFunc(void)
     owb_timer_should_exit = 2;
 }
 
+// ICU finds no time zone on this system and falls back to UTC, so dates in pages were off by the zone's offset.
+// timezone.library knows the zone by its abbreviations and offsets: give JavaScript the matching IANA name.
+static void setTimeZoneFromSystem()
+{
+#if defined(__ARIAOS4__)
+    static const struct { const char* standard; const char* summer; int minutesWest; const char* name; } zones[] = {
+        { "UTC",  "UTC",     0, "UTC" }, // also what timezone.library says when no zone is set
+        { "CET",  "CEST",  -60, "Europe/Rome" },
+        { "GMT",  "BST",     0, "Europe/London" },
+        { "EET",  "EEST", -120, "Europe/Athens" },
+        { "WET",  "WEST",    0, "Europe/Lisbon" },
+        { "MSK",  "MSK",  -180, "Europe/Moscow" },
+        { "EST",  "EDT",   300, "America/New_York" },
+        { "CST",  "CDT",   360, "America/Chicago" },
+        { "MST",  "MDT",   420, "America/Denver" },
+        { "PST",  "PDT",   480, "America/Los_Angeles" },
+        { "JST",  "JST",  -540, "Asia/Tokyo" },
+        { "AEST", "AEDT", -600, "Australia/Sydney" },
+    };
+    struct Library* base = OpenLibrary("timezone.library", 52);
+    if (!base)
+        return;
+
+    char standard[MAX_TZSIZE + 1] = { }, summer[MAX_TZSIZE + 1] = { };
+    int32 standardWest = 0, summerWest = 0;
+    uint32 found = 0;
+    if (auto* zone = (struct TimezoneIFace*)GetInterface(base, "main", 1, NULL)) {
+        struct TagItem tags[] = {
+            { TZA_TimezoneSTD, (ULONG)standard }, { TZA_TimezoneDST, (ULONG)summer },
+            { TZA_UTCOffsetSTD, (ULONG)&standardWest }, { TZA_UTCOffsetDST, (ULONG)&summerWest },
+            { TAG_END, 0 }
+        };
+        found = zone->GetTimezoneAttrsA(NULL, tags);
+        DropInterface((struct Interface*)zone);
+    }
+    CloseLibrary(base);
+    if (!found)
+        return;
+
+    for (const auto& zone : zones) {
+        if (!strcmp(standard, zone.standard) && !strcmp(summer, zone.summer) && standardWest == zone.minutesWest) {
+            WTF::setTimeZoneOverride(StringView::fromLatin1(zone.name));
+            return;
+        }
+    }
+    // A zone with no name here: right to the hour when it has no summer time (Etc/GMT+N is N hours west).
+    if (standardWest == summerWest && standardWest && !(standardWest % 60)) {
+        char name[16];
+        int hours = standardWest / 60;
+        snprintf(name, sizeof(name), "Etc/GMT%c%d", hours > 0 ? '+' : '-', abs(hours));
+        WTF::setTimeZoneOverride(StringView::fromLatin1(name));
+    }
+#endif
+}
+
 DEFNEW
 {
     Object *prefswin, *menustrip;
@@ -1032,6 +1091,7 @@ DEFNEW
 
     JSC::initialize();
     WTF::initializeMainThread();
+    setTimeZoneFromSystem();
     WebKit::memoryProbeStart(); // memory diagnostics (OWB_MEMORY_DEBUG), needs the main RunLoop
     {
         // Without a low-memory handler MemoryPressureHandler::releaseMemory() does nothing (docs/MEMORY.md, phase B).

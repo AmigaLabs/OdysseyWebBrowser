@@ -477,7 +477,7 @@ DEFNEW
         data->height = 120;
 
 #if 0//USE_MORPHOS_SURFACE // We can use an image surface, this one isn't used anyway
-        struct Window *window = (struct Window *) getv(data->view->window, MUIA_Window);
+        struct Window *window = (struct Window *) getv(data->view->window, MUIA_Window_Window);
         struct RastPort *rp   = window->RPort;
         data->view->surface = cairo_morphos_surface_create_from_bitmap(CAIRO_CONTENT_COLOR_ALPHA, data->width, data->height, rp->BitMap);
 #else
@@ -1419,7 +1419,7 @@ DEFMMETHOD(Show)
         D(kprintf("[OWBBrowser] Resizing\n"));
 
 #if USE_MORPHOS_SURFACE
-        struct Window *window = (struct Window *) getv(data->view->window, MUIA_Window);
+        struct Window *window = (struct Window *) getv(data->view->window, MUIA_Window_Window);
         struct RastPort *rp   = window->RPort;
         newsurface = cairo_morphos_surface_create_from_bitmap(CAIRO_CONTENT_COLOR_ALPHA, data->width, data->height, rp->BitMap);
 #else
@@ -1458,7 +1458,7 @@ DEFMMETHOD(Show)
         // Video: recompute vlayer offset whenever window size changes
         if (data->video_element)
         {
-            struct Window *window = (struct Window *) getv(_win(obj), MUIA_Window);
+            struct Window *window = (struct Window *) getv(_win(obj), MUIA_Window_Window);
 
             if(window && data->video_handle)
             {
@@ -1492,7 +1492,7 @@ DEFMMETHOD(Show)
 		// Video: recompute vlayer offset whenever window size changes
 		if(data->video_element)
 		{
-			struct Window *window = (struct Window *) getv(_win(obj), MUIA_Window);
+			struct Window *window = (struct Window *) getv(_win(obj), MUIA_Window_Window);
 
 			if(window && data->compositing==1)
 			{
@@ -3965,7 +3965,7 @@ DEFSMETHOD(OWBBrowser_VideoEnterFullWindow)
 
     if(msg->enable)
     {
-        struct Window *window = (struct Window *) getv(_win(obj), MUIA_Window);
+        struct Window *window = (struct Window *) getv(_win(obj), MUIA_Window_Window);
 
         if(window)
         {
@@ -4002,7 +4002,7 @@ DEFSMETHOD(OWBBrowser_VideoEnterFullPage)
 #if !OS(AROS) && !OS(AMIGAOS)
         if(CGXVideoBase)
         {
-            struct Window *window = (struct Window *) getv(_win(obj), MUIA_Window);
+            struct Window *window = (struct Window *) getv(_win(obj), MUIA_Window_Window);
 
             if(window)
             {

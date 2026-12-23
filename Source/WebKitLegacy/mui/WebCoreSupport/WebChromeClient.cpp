@@ -99,7 +99,14 @@ void WebChromeClient::setWindowRect(const FloatRect& r)
 
 FloatRect WebChromeClient::windowRect() const
 {
-    return FloatRect();
+    // window.outerWidth, outerHeight, screenX and screenY come from here.
+    BalWidget* widget = m_webView->viewWindow();
+    if (widget && widget->window) {
+        if (auto* window = (struct Window*)getv(widget->window, MUIA_Window_Window))
+            return FloatRect(window->LeftEdge, window->TopEdge, window->Width, window->Height);
+    }
+    // The window is not open yet (or iconified): the page's own size.
+    return pageRect();
 }
 
 FloatRect WebChromeClient::pageRect() const

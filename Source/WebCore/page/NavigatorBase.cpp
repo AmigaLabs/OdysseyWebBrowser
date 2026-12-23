@@ -49,6 +49,11 @@
 #include <wtf/StdLibExtras.h>
 #endif
 
+#if OS(AMIGAOS)
+#include <algorithm>
+#include <unistd.h>
+#endif
+
 #if PLATFORM(IOS_FAMILY)
 #import <pal/system/ios/Device.h>
 #endif
@@ -108,6 +113,12 @@ String NavigatorBase::platform() const
     return "MacIntel"_s;
 #elif OS(WINDOWS)
     return "Win32"_s;
+#elif OS(AMIGAOS) && defined(__ARIAOS4__) && CPU(ARM64)
+    return "ARiAOS4 ARM64"_s;
+#elif OS(AMIGAOS) && defined(__ARIAOS4__) && CPU(ARM)
+    return "ARiAOS4 ARM"_s;
+#elif OS(AMIGAOS)
+    return "AmigaOS PowerPC"_s;
 #else
     return ""_s;
 #endif
@@ -182,8 +193,15 @@ ExceptionOr<ServiceWorkerContainer&> NavigatorBase::serviceWorker(ScriptExecutio
 
 int NavigatorBase::hardwareConcurrency(ScriptExecutionContext& context)
 {
-#if OS(MORPHOS) || OS(AMIGAOS)
+#if OS(MORPHOS)
     return 1;
+#elif OS(AMIGAOS)
+    UNUSED_PARAM(context);
+    static const int numberOfCores = [] {
+        long cores = sysconf(_SC_NPROCESSORS_ONLN);
+        return static_cast<int>(std::clamp(cores, 1L, 8L));
+    }();
+    return numberOfCores;
 #else
     static int numberOfCores;
 
