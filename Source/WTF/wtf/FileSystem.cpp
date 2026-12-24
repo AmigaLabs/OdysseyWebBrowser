@@ -970,6 +970,30 @@ bool deleteFile(const String& path)
 
 bool makeAllDirectories(const String& path)
 {
+#if OS(AMIGAOS)
+    // std::filesystem takes "VOLUME:" for a missing directory and gives up, so make each level here.
+    auto directory = path.utf8();
+    std::string fullPath(directory.data(), directory.length());
+    while (!fullPath.empty() && fullPath.back() == '/')
+        fullPath.pop_back();
+    if (fullPath.empty())
+        return false;
+
+    auto volumeEnd = fullPath.find(':');
+    size_t start = volumeEnd == std::string::npos ? 0 : volumeEnd + 1;
+    while (start < fullPath.length()) {
+        auto end = fullPath.find('/', start);
+        auto level = fullPath.substr(0, end);
+        if (end != start && access(level.c_str(), F_OK) && mkdir(level.c_str(), S_IRWXU) && errno != EEXIST)
+            return false;
+        if (end == std::string::npos)
+            break;
+        start = end + 1;
+    }
+
+    struct stat info;
+    return !stat(fullPath.c_str(), &info) && S_ISDIR(info.st_mode);
+#endif
     std::error_code ec;
     std::filesystem::create_directories(toStdFileSystemPath(path), ec);
     return !ec;
