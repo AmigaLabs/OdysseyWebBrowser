@@ -43,12 +43,27 @@ static double lastclick = 0;
 static bool isdouble = false;
 
 // Keep this in sync with the other platform event constructors
-PlatformMouseEvent::PlatformMouseEvent(BalEventButton *event)
+// MouseEvent.buttons: every button held down, one bit each.
+static unsigned short buttonBit(MouseButton button)
+{
+    switch (button) {
+    case MouseButton::Left:
+        return 1;
+    case MouseButton::Right:
+        return 2;
+    case MouseButton::Middle:
+        return 4;
+    default:
+        return 0;
+    }
+}
+
+PlatformMouseEvent::PlatformMouseEvent(BalEventButton *event, const IntPoint& pageOrigin)
 {
     //printf("PlatformMouseEvent eventbutton x=%d y=%d\n", (int)event->x, (int)event->y);
     m_timestamp = WallTime::fromRawSeconds(MonotonicTime::now().secondsSinceEpoch().value());
     m_position = IntPoint((int)event->MouseX, (int)event->MouseY);
-    m_globalPosition = IntPoint((int)event->MouseX, (int)event->MouseY);
+    m_globalPosition = m_position + toIntSize(pageOrigin);
 
     m_modifiers = OptionSet<PlatformEvent::Modifier>();
 
@@ -118,6 +133,30 @@ PlatformMouseEvent::PlatformMouseEvent(BalEventButton *event)
             m_button = MouseButton::Middle;
         else if (event->Qualifier & IEQUALIFIER_RBUTTON)
             m_button = MouseButton::Right;
+
+        // Movement since the previous move, in screen pixels.
+        static std::optional<IntPoint> lastMovePosition;
+        if (lastMovePosition)
+            m_movementDelta = m_unadjustedMovementDelta = IntPoint(m_globalPosition - *lastMovePosition);
+        lastMovePosition = m_globalPosition;
+    }
+
+    if (event->Qualifier & IEQUALIFIER_LEFTBUTTON)
+        m_buttons |= buttonBit(MouseButton::Left);
+    if (event->Qualifier & IEQUALIFIER_RBUTTON)
+        m_buttons |= buttonBit(MouseButton::Right);
+    if (event->Qualifier & IEQUALIFIER_MIDBUTTON)
+        m_buttons |= buttonBit(MouseButton::Middle);
+    // The button that has just changed counts as it is now, whatever the qualifier says.
+    if (m_type == PlatformEvent::Type::MousePressed)
+        m_buttons |= buttonBit(m_button);
+    else if (m_type == PlatformEvent::Type::MouseReleased)
+        m_buttons &= ~buttonBit(m_button);
+
+    // A move always lists the positions it stands for, at least its own.
+    if (m_type == PlatformEvent::Type::MouseMoved) {
+        PlatformMouseEvent self { *this };
+        m_coalescedEvents.append(WTFMove(self));
     }
 }
 

@@ -89,7 +89,8 @@ public:
 #endif
 
 #if PLATFORM(MUI)
-    PlatformMouseEvent(BalEventButton*);
+    // pageOrigin: where the page's top left corner is on the screen.
+    PlatformMouseEvent(BalEventButton*, const IntPoint& pageOrigin = { });
 #endif
 
 #if PLATFORM(GTK)

@@ -84,7 +84,7 @@ const float cScrollbarPixelsPerLine = 100.0f / 3.0f;
 class PlatformWheelEvent : public PlatformEvent {
 public:
 #if PLATFORM(MUI)
-    PlatformWheelEvent(BalEventScroll*);
+    PlatformWheelEvent(BalEventScroll*, const IntPoint& pageOrigin = { });
 #endif
 
     PlatformWheelEvent()

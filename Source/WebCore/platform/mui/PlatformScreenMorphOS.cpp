@@ -68,7 +68,7 @@ int screenVerticalDPI(Widget* widget)
 int screenDepth(Widget* widget)
 {
     UNUSED_PARAM(widget);
-    int depth = 32;
+    int depth = 24; // Bits of colour, alpha not counted (CSSOM View).
     #warning "screenDepth disabled"
 #if 0
     if (widget->root()->hostWindow()->platformPageClient()) {

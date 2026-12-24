@@ -40,7 +40,7 @@
 namespace WebCore {
 
 // Keep this in sync with the other platform event constructors
-PlatformWheelEvent::PlatformWheelEvent(BalEventScroll* event)
+PlatformWheelEvent::PlatformWheelEvent(BalEventScroll* event, const IntPoint& pageOrigin)
 {
     double deltax = 0.0, deltay = 0.0;
 
@@ -127,7 +127,7 @@ PlatformWheelEvent::PlatformWheelEvent(BalEventScroll* event)
     
     m_timestamp = WallTime::fromRawSeconds(MonotonicTime::now().secondsSinceEpoch().value());
     m_position = IntPoint((int)event->MouseX, (int)event->MouseY);
-    m_globalPosition = IntPoint((int)event->MouseX, (int)event->MouseY);
+    m_globalPosition = m_position + toIntSize(pageOrigin);
     m_directionInvertedFromDevice = false;}
 
 }

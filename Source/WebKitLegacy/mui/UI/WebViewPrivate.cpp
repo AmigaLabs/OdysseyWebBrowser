@@ -1336,12 +1336,24 @@ bool WebViewPrivate::onKeyUp(BalEventKey event)
     return false;
 }
 
+// Where the page's top left corner is on the screen: pages get screenX and screenY from it.
+static IntPoint pageOriginOnScreen(BalWidget* widget)
+{
+    if (!widget || !widget->window || !widget->browser)
+        return { };
+    auto* window = (struct Window*)getv(widget->window, MUIA_Window_Window);
+    if (!window)
+        return { };
+    Object* obj = widget->browser;
+    return { window->LeftEdge + (int)_mleft(obj), window->TopEdge + (int)_mtop(obj) };
+}
+
 bool WebViewPrivate::onMouseMotion(BalEventMotion event)
 {
     LocalFrame* frame = core(m_webView->mainFrame());
     if (!frame)
         return false;
-    return frame->eventHandler().mouseMoved(PlatformMouseEvent(&event)).wasHandled();
+    return frame->eventHandler().mouseMoved(PlatformMouseEvent(&event, pageOriginOnScreen(m_webView->viewWindow()))).wasHandled();
 }
 
 bool WebViewPrivate::onMouseButtonDown(BalEventButton event)
@@ -1352,7 +1364,7 @@ bool WebViewPrivate::onMouseButtonDown(BalEventButton event)
     if (!frame)
         return handled;
 
-    PlatformMouseEvent mouseEvent = PlatformMouseEvent(&event);
+    PlatformMouseEvent mouseEvent = PlatformMouseEvent(&event, pageOriginOnScreen(m_webView->viewWindow()));
 
     // If an url is mmb clicked, consider the event wasn't handled.
     if(mouseEvent.type() == PlatformEvent::Type::MousePressed && mouseEvent.button() == MouseButton::Middle)
@@ -1388,7 +1400,7 @@ bool WebViewPrivate::onMouseButtonUp(BalEventButton event)
     if(!frame)
         return handled;
 
-    PlatformMouseEvent mouseEvent = PlatformMouseEvent(&event);
+    PlatformMouseEvent mouseEvent = PlatformMouseEvent(&event, pageOriginOnScreen(m_webView->viewWindow()));
 
     /* XXX: Highly hacky IMO, not the right place for that */
     if(mouseEvent.type() == PlatformEvent::Type::MouseReleased && mouseEvent.button() == MouseButton::Middle)
@@ -1446,7 +1458,7 @@ bool WebViewPrivate::onScroll(BalEventScroll event)
     LocalFrame* frame = core(m_webView->mainFrame());
     if (!frame)
         return false;
-    PlatformWheelEvent wheelEvent(&event);
+    PlatformWheelEvent wheelEvent(&event, pageOriginOnScreen(m_webView->viewWindow()));
     return frame->eventHandler().handleWheelEvent(wheelEvent, { WheelEventProcessingSteps::SynchronousScrolling, WheelEventProcessingSteps::BlockingDOMEventDispatch }).first.wasHandled();
 }
 

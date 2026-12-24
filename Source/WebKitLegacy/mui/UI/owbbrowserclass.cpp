@@ -2931,13 +2931,13 @@ DEFMMETHOD(ContextMenuBuild)
     if (!focusedFrame->view())
         return DOSUPER;
 
-    IntuiMessage event;
+    IntuiMessage event { };
     event.MouseX = msg->mx - _mleft(obj);
     event.MouseY = msg->my - _mtop(obj);
     event.Class = IDCMP_MOUSEBUTTONS;
     event.Code  = IECODE_RBUTTON;
 
-    PlatformMouseEvent pevent = PlatformMouseEvent(&event);
+    PlatformMouseEvent pevent = PlatformMouseEvent(&event, _window(obj) ? IntPoint(_window(obj)->LeftEdge + _mleft(obj), _window(obj)->TopEdge + _mtop(obj)) : IntPoint());
 
     bool handledEvent = focusedFrame->eventHandler().sendContextMenuEvent(pevent);
     if (!handledEvent)
@@ -3766,13 +3766,13 @@ DEFMMETHOD(DragDrop)
         LocalFrame* frame = core(data->view->webView)->focusController().focusedOrMainFrame();
         if (frame)
         {
-            IntuiMessage event;
+            IntuiMessage event { };
             event.MouseX = position.x();
             event.MouseY = position.y();
             event.Class = IDCMP_MOUSEBUTTONS;
             event.Code  = IECODE_LBUTTON | IECODE_UP_PREFIX;
 
-            PlatformMouseEvent pevent = PlatformMouseEvent(&event);
+            PlatformMouseEvent pevent = PlatformMouseEvent(&event, _window(obj) ? IntPoint(_window(obj)->LeftEdge + _mleft(obj), _window(obj)->TopEdge + _mtop(obj)) : IntPoint());
             D(kprintf("dragSourceEndedAt(%d %d)\n", position.x(), position.y()));
             frame->eventHandler().dragSourceEndedAt(pevent, (DragOperation) data->dragoperation);
         }
