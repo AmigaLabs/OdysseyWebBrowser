@@ -71,8 +71,8 @@ static const char verfmt[] = "Mozilla/5.0 (" OSHEADER "; Odyssey Web Browser; rv
 static char odysseyuseragent[sizeof(verfmt) + 2 * (10 - 2)];
 STATIC CONST_STRPTR useragents_labels2[UA_MAX_INMENU + 1];
 STATIC CONST_STRPTR useragents_strings2[UA_MAX_INMENU + 1];
-// ARiAOS4 presents itself as Safari 27 by default: sites that sniff the agent (Wikipedia among them)
-// refuse or misdetect the Odyssey string, and the engine is WebKit like Safari's.
+// Odyssey goes by its own name unless told otherwise: a name that does not fit the platform pages see makes
+// Cloudflare Turnstile refuse it. The settings of a site keep the position in this list, so new entries go last.
 #if defined(__ARIAOS4__)
 #define UA_SAFARI_CURRENT "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
 #endif
@@ -106,6 +106,11 @@ STATIC CONST_STRPTR ua_builtin_strings[] = {
     NULL
 };
 #define TOTAL_BUILTIN_UA (sizeof(ua_builtin_labels) / sizeof(ua_builtin_labels[0]) - 1)
+#if defined(__ARIAOS4__)
+#define DEFAULT_BUILTIN_UA 1 // "Odyssey Web Browser"
+#else
+#define DEFAULT_BUILTIN_UA 0
+#endif
 
 ULONG get_user_agent_count()
 {
@@ -146,7 +151,7 @@ ULONG get_default_user_agent_idx()
                 return index;
         }
     }
-    return 0;
+    return DEFAULT_BUILTIN_UA;
 }
 
 ULONG get_builtin_user_agents()
@@ -334,7 +339,12 @@ void init_useragents()
             }
         }
         if (!hasDefault || !foundDefault) {
-            auto* un = (struct useragentnode*)GetHead((struct List*)&useragent_list);
+            struct useragentnode* un = nullptr;
+            ITERATELIST(node, &useragent_list) {
+                un = (struct useragentnode*)node;
+                if ((un->uan_flags & UA_BUILTIN) && un->uan_string && !strcmp(un->uan_string, ua_builtin_strings[DEFAULT_BUILTIN_UA]))
+                    break;
+            }
             un->uan_flags |= UA_DEFAULT | UA_SHOW;
             free(un->uan_status);
             un->uan_status = strdup(GSI(MSG_USERAGENTLIST_STATUS_DEFAULT));
