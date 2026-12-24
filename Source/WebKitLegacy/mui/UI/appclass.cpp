@@ -36,6 +36,7 @@
 #include "cairo.h"
 
 /* OWB */
+#include <wtf/NumberOfCores.h>
 #include <WebCore/GraphicsContext.h>
 #include "WebFrame.h"
 #include "WebView.h"
@@ -2672,7 +2673,14 @@ void prefs_update(Object *obj, struct Data *data)
     }
 
     /* Concurrent JS slows down DFG by 20% and FTL by 50%. Due to single core under AROS? */
+#if defined(__ARIAOS4__) && defined(__arm__)
+    /* The optimizing compiler takes a quarter of the time of a script-heavy page: with several cores it gets one of
+       its own. JSC_useConcurrentJIT still decides when it is set. */
+    if (!getenv("JSC_useConcurrentJIT"))
+        JSC::Options::useConcurrentJIT() = JSC::Options::useJIT() && WTF::numberOfProcessorCores() > 1;
+#else
     JSC::Options::useConcurrentJIT()    = false;
+#endif
 
     if (FindToolType(data->diskobject ? data->diskobject->do_ToolTypes : NULL, "FTL"))
         JSC::Options::useFTLJIT() = true;

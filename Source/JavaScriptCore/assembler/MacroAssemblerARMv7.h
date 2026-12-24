@@ -1369,6 +1369,58 @@ public:
         store32(imm2, address.withOffset(4));
     }
 
+#if defined(__ARIAOS4__)
+    // Both halves of an aligned 64-bit value with one strd, which the cores this port runs on (Cortex-A7, A53, A72: all
+    // with LPAE) write as a unit, so another thread never sees half of it. False, and nothing emitted, when the operands
+    // do not fit one strd.
+    static bool isStrdOffset(int32_t offset) { return offset > -1024 && offset < 1024 && !(offset & 3); }
+    static bool isTemp(RegisterID reg) { return reg == dataTempRegister || reg == addressTempRegister; }
+
+    template<typename Second>
+    bool tryStorePairAtomic32(RegisterID src1, Second src2, Address address)
+    {
+        if (!isStrdOffset(address.offset) || isTemp(src1) || address.base == dataTempRegister)
+            return false;
+        if constexpr (std::is_same_v<Second, RegisterID>) {
+            if (isTemp(src2))
+                return false;
+        }
+        storePair32(src1, src2, address);
+        return true;
+    }
+
+    bool tryStorePairAtomic32(TrustedImm32 imm1, TrustedImm32 imm2, Address address)
+    {
+        if (!isStrdOffset(address.offset) || isTemp(address.base))
+            return false;
+        storePair32(imm1, imm2, address);
+        return true;
+    }
+
+    template<typename Second>
+    bool tryStorePairAtomic32(RegisterID src1, Second src2, BaseIndex address)
+    {
+        if (!isStrdOffset(address.offset) || isTemp(src1) || isTemp(address.base) || isTemp(address.index))
+            return false;
+        if constexpr (std::is_same_v<Second, RegisterID>) {
+            if (isTemp(src2))
+                return false;
+        }
+        RegisterID scratch = getCachedAddressTempRegisterIDAndInvalidate();
+        if (address.scale == TimesOne)
+            m_assembler.add(scratch, address.base, address.index);
+        else {
+            ShiftTypeAndAmount shift { ARMShiftType::SRType_LSL, static_cast<unsigned>(address.scale) };
+            m_assembler.add(scratch, address.base, address.index, shift);
+        }
+        storePair32(src1, src2, Address(scratch, address.offset));
+        return true;
+    }
+
+    template<typename First, typename Second, typename Destination>
+    bool tryStorePairAtomic32(First, Second, Destination) { return false; }
+#endif
+
     void storePair32(RegisterID src1, TrustedImm32 imm, const void* address)
     {
         ArmAddress armAddress = setupArmAddress(AbsoluteAddress(address));

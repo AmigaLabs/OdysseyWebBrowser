@@ -1026,10 +1026,14 @@ private:
         {
             uintptr_t end = this->end();
             auto findResult = [&] () -> void* {
-                size_t resultBit = islandBits.findClearBit(0);
-                if (resultBit == islandBits.size())
+                // Every island below m_firstPossiblyFreeIsland is taken: starting from 0 each time made
+                // linking slower with every island already there.
+                size_t resultBit = islandBits.findClearBit(m_firstPossiblyFreeIsland);
+                m_firstPossiblyFreeIsland = std::min(resultBit, islandBits.size());
+                if (resultBit >= islandBits.size())
                     return nullptr;
                 islandBits[resultBit] = true;
+                m_firstPossiblyFreeIsland = resultBit + 1;
                 uintptr_t result = end - ((resultBit + 1) * islandSizeInBytes); 
                 return std::bit_cast<void*>(result);
             };
@@ -1074,6 +1078,7 @@ private:
             size_t bit = islandBit(island).value();
             RELEASE_ASSERT(!!islandBits[bit]);
             islandBits[bit] = false;
+            m_firstPossiblyFreeIsland = std::min(m_firstPossiblyFreeIsland, bit);
         }
 
         bool isInAllocatedMemory(const AbstractLocker& locker, void* address)
@@ -1096,6 +1101,7 @@ private:
         void* REGION_ALLOCATOR_CODEPTR(m_islandBegin);
         void* REGION_ALLOCATOR_CODEPTR(m_end);
         FastBitVector islandBits;
+        size_t m_firstPossiblyFreeIsland { 0 };
     };
 #endif // ENABLE(JUMP_ISLANDS)
 

@@ -810,6 +810,10 @@ inline JSValue JSValue::decodeConcurrent(const volatile EncodedJSValue *encodedJ
 
 inline void updateEncodedJSValueConcurrent(EncodedJSValue& dest, EncodedJSValue value)
 {
+#if defined(__ARIAOS4__) && CPU(ARM_THUMB2)
+    // One aligned strd is a single write on these cores (see MacroAssemblerARMv7::tryStorePairAtomic32).
+    __asm__ volatile("strd %Q1, %R1, %0" : "=Q" (dest) : "r" (value));
+#else
     auto destDesc = const_cast<volatile EncodedValueDescriptor*>(reinterpret_cast<EncodedValueDescriptor*>(&dest));
 
     EncodedValueDescriptor desc;
@@ -823,6 +827,7 @@ inline void updateEncodedJSValueConcurrent(EncodedJSValue& dest, EncodedJSValue 
     *destPayload = desc.asBits.payload;
     WTF::storeStoreFence();
     *destTag = desc.asBits.tag;
+#endif
 }
 
 inline void clearEncodedJSValueConcurrent(EncodedJSValue& dest)

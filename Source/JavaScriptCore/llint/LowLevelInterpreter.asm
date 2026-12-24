@@ -1627,6 +1627,9 @@ macro functionInitialization(profileArgSkip)
             macro (val, offset)
                 storei val, profileArgSkip * sizeof ArgumentValueProfile + ValueProfile::m_buckets + offset[t3]
             end,
+            macro (low, high)
+                store2ia low, high, profileArgSkip * sizeof ArgumentValueProfile + ValueProfile::m_buckets[t3]
+            end,
             t1,
             t2
         )

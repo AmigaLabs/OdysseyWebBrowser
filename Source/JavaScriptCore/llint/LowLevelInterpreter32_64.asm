@@ -66,8 +66,11 @@ macro getOperandWide32Wasm(opcodeStruct, fieldName, dst)
     loadis constexpr %opcodeStruct%_%fieldName%_index * 4 + OpcodeIDWide32SizeWasm[PB, PC, 1], dst
 end
 
-macro storeJSValueConcurrent(store, tag, payload)
-    if JIT
+# storePair writes both halves with one strd, a single write on the cores with LPAE that this port runs on: no barriers.
+macro storeJSValueConcurrent(store, storePair, tag, payload)
+    if JIT and ARMv7
+        storePair(payload, tag)
+    elsif JIT
         store(InvalidTag, TagOffset)
         writefence
         store(payload, PayloadOffset)
@@ -698,6 +701,9 @@ macro valueProfile(size, opcodeStruct, profileName, tag, payload, scratch)
     storeJSValueConcurrent(
         macro(val, offset)
             storei val, constexpr (-sizeof(UnlinkedMetadataTable::LinkingData)) + ValueProfile::m_buckets + offset[metadataTable, scratch, 1]
+        end,
+        macro(low, high)
+            store2ia low, high, constexpr (-sizeof(UnlinkedMetadataTable::LinkingData)) + ValueProfile::m_buckets[metadataTable, scratch, 1]
         end,
         tag,
         payload
@@ -1483,6 +1489,9 @@ macro storePropertyAtVariableOffset(propertyOffsetAsInt, objectAndStorage, tag, 
         macro(val, offset)
             storei val, (firstOutOfLineOffset - 2) * 8 + offset[objectAndStorage, propertyOffsetAsInt, 8]
         end,
+        macro(low, high)
+            store2ia low, high, (firstOutOfLineOffset - 2) * 8[objectAndStorage, propertyOffsetAsInt, 8]
+        end,
         tag,
         payload
     )
@@ -1969,6 +1978,9 @@ macro putByValOp(opcodeName, opcodeStruct, osrExitPoint)
                     macro (val, offset)
                         storei val, offset[base, index, 8]
                     end,
+                    macro (low, high)
+                        store2ia low, high, [base, index, 8]
+                    end,
                     tag,
                     payload
                 )
@@ -1984,6 +1996,9 @@ macro putByValOp(opcodeName, opcodeStruct, osrExitPoint)
         storeJSValueConcurrent(
             macro (val, offset)
                 storei val, ArrayStorage::m_vector + offset[t0, t3, 8]
+            end,
+            macro (low, high)
+                store2ia low, high, ArrayStorage::m_vector[t0, t3, 8]
             end,
             t1,
             t2
@@ -2875,6 +2890,9 @@ llintOpWithMetadata(op_put_to_scope, OpPutToScope, macro (size, get, dispatch, m
             macro (val, offset)
                 storei val, offset[t0]
             end,
+            macro (low, high)
+                store2ia low, high, [t0]
+            end,
             t1,
             t2
         )
@@ -2887,6 +2905,9 @@ llintOpWithMetadata(op_put_to_scope, OpPutToScope, macro (size, get, dispatch, m
         storeJSValueConcurrent(
             macro (val, offset)
                 storei val, JSLexicalEnvironment_variables + offset[t0, t1, 8]
+            end,
+            macro (low, high)
+                store2ia low, high, JSLexicalEnvironment_variables[t0, t1, 8]
             end,
             t2,
             t3
@@ -2904,6 +2925,9 @@ llintOpWithMetadata(op_put_to_scope, OpPutToScope, macro (size, get, dispatch, m
         storeJSValueConcurrent(
             macro (val, offset)
                 storei val, JSLexicalEnvironment_variables + offset[t0, t1, 8]
+            end,
+            macro (low, high)
+                store2ia low, high, JSLexicalEnvironment_variables[t0, t1, 8]
             end,
             t2,
             t3
@@ -3025,6 +3049,9 @@ llintOp(op_put_to_arguments, OpPutToArguments, macro (size, get, dispatch)
         macro (val, offset)
             storei val, DirectArguments_storage + offset[t0, t1, 8]
         end,
+        macro (low, high)
+            store2ia low, high, DirectArguments_storage[t0, t1, 8]
+        end,
         t2,
         t3
     )
@@ -3060,6 +3087,9 @@ llintOpWithMetadata(op_profile_type, OpProfileType, macro (size, get, dispatch, 
     storeJSValueConcurrent(
         macro (val, offset)
             storei val, TypeProfilerLog::LogEntry::value + offset[t2]
+        end,
+        macro (low, high)
+            store2ia low, high, TypeProfilerLog::LogEntry::value[t2]
         end,
         t5,
         t0
@@ -3283,6 +3313,9 @@ llintOp(op_put_internal_field, OpPutInternalField, macro (size, get, dispatch)
         macro (val, offset)
             storei val, JSInternalFieldObjectImpl_internalFields + offset[t0, t1, SlotSize]
         end,
+        macro (low, high)
+            store2ia low, high, JSInternalFieldObjectImpl_internalFields[t0, t1, SlotSize]
+        end,
         t2,
         t3
     )
@@ -3316,6 +3349,9 @@ llintOp(op_log_shadow_chicken_tail, OpLogShadowChickenTail, macro (size, get, di
     storeJSValueConcurrent(
         macro (val, offset)
             storei val, ShadowChicken::Packet::thisValue + offset[t0]
+        end,
+        macro (low, high)
+            store2ia low, high, ShadowChicken::Packet::thisValue[t0]
         end,
         t2,
         t1

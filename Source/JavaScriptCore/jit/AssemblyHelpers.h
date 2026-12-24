@@ -82,6 +82,10 @@ public:
     }
 
 #if USE(JSVALUE32_64)
+    static RegisterID asStoreOperand(RegisterID reg) { return reg; }
+    static TrustedImm32 asStoreOperand(TrustedImm32 imm) { return imm; }
+    static TrustedImm32 asStoreOperand(TrustedImmPtr imm) { return TrustedImm32(imm); }
+
     template <typename Tag, typename Payload, typename Dst>
     void storeAndFence32(Tag&& tag, Payload&& payload, Dst&& dst)
     {
@@ -89,6 +93,12 @@ public:
 
         auto const finish = [&](auto&& tagDst) {
             if (Options::useConcurrentJIT()) {
+#if defined(__ARIAOS4__) && CPU(ARM_THUMB2)
+                // The two barriers below cost more than most of the code around them: on a Cortex-A72 they made
+                // optimized loops 1.7 times slower.
+                if (tryStorePairAtomic32(asStoreOperand(payload), asStoreOperand(tag), dst))
+                    return;
+#endif
                 store32(TrustedImm32(JSValue::InvalidTag), tagDst);
                 storeFence();
                 store32(payload, dst);
