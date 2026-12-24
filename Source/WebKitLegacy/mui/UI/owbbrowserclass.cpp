@@ -4123,11 +4123,13 @@ DEFSMETHOD(OWBBrowser_VideoEnterFullPage)
             set(mediacontrolsgroup, MA_MediaControlsGroup_Browser, NULL);
         }
 
+#if !OS(AROS) && !OS(AMIGAOS)
         // Switch back to RGBA mode
         if(data->video_element)
         {
             data->video_element->player()->setOutputPixelFormat(AC_OUTPUT_RGBA32);
         }
+#endif
 
         // Restore fill behaviour
         set(obj, MUIA_FillArea,       FALSE);

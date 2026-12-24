@@ -39,6 +39,7 @@
 #include "UserAgentStyleSheets.h"
 #include "LocalizedStrings.h"
 #include "StringTruncator.h"
+#include "TimeRanges.h"
 #include "wtf/text/CString.h"
 
 #if OS(AMIGAOS)
@@ -236,20 +237,6 @@ String RenderThemeBal::extraDefaultStyleSheet()
 {
     return String("");
 }
-
-#if ENABLE(VIDEO)
-String RenderThemeBal::extraMediaControlsStyleSheet()
-{
-    return String("");
-}
-
-String RenderThemeBal::formatMediaControlsRemainingTime(float, float duration) const
-{
-    // This is a workaround to make the appearance of media time controller in
-    // in-page mode the same as in fullscreen mode.
-    return formatMediaControlsTime(duration);
-}
-#endif
 
 std::optional<Seconds> RenderThemeBal::caretBlinkInterval() const
 {
@@ -1173,15 +1160,21 @@ bool RenderThemeBal::paintMediaSliderTrack(const RenderObject& object, const Pai
     IntRect bufferedRect = rect;
     bufferedRect.inflate(-style.borderLeftWidth());
 
+    // The part of the media that is buffered, from 0 to 1.
+    double loaded = 0.0;
+    double duration = mediaElement->duration();
+    if (std::isfinite(duration) && duration > 0.0)
+        loaded = std::min(mediaElement->buffered()->totalDuration() / duration, 1.0);
+
     double bufferedWidth = 0.0;
-    if (mediaElement->percentLoaded() > 0.0) {
+    if (loaded > 0.0) {
         // Account for the width of the slider thumb.
         Image* mediaSliderThumb = getMediaSliderThumb();
         double thumbWidth = mediaSliderThumb->width() / 2.0 + 1.0;
         double rectWidth = bufferedRect.width() - thumbWidth;
         if (rectWidth < 0.0)
             rectWidth = 0.0;
-        bufferedWidth = rectWidth * mediaElement->percentLoaded() + thumbWidth;
+        bufferedWidth = rectWidth * loaded + thumbWidth;
     }
     bufferedRect.setWidth(bufferedWidth);
 

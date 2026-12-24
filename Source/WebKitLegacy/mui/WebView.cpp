@@ -469,8 +469,8 @@ WebView::WebView()
 #if ENABLE(VIDEO)
     settings.setMediaEnabled(true);
     settings.setInvisibleAutoplayNotPermitted(true);
-    settings.setAudioPlaybackRequiresUserGesture(true);
-    settings.setVideoPlaybackRequiresUserGesture(true);
+    settings.setRequiresUserGestureForAudioPlayback(true);
+    settings.setRequiresUserGestureForVideoPlayback(true);
 #endif
 #if ENABLE(WEB_AUDIO)
     settings.setWebAudioEnabled(true);

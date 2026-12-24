@@ -32,9 +32,9 @@
 #include <wtf/text/StringBuilder.h>
 #include <wtf/text/StringToIntegerConversion.h>
 
-// TEMP: VP9 off with video (BitReader.h not in SDK). Only GStreamer/libwebrtc/Cocoa use it.
+// The MUI port has no include path for platform/video-codecs.
 #if ENABLE(VIDEO)
-#include "BitReader.h"
+#include "../video-codecs/BitReader.h"
 
 namespace WebCore {
 
