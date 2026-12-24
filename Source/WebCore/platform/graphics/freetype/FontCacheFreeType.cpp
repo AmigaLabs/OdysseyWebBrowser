@@ -53,11 +53,39 @@
 
 namespace WebCore {
 
+#if defined(__ARIAOS4__)
+// The system's fontconfig knows the fonts but has no aliases, so every generic family came out as the same font.
+// Name the ones ARiAOS4 ships; ENV:fontconfig/conf.d is read before these and wins.
+static void addSystemFontAliases()
+{
+    static bool done;
+    if (done)
+        return;
+    done = true;
+    static const char aliases[] =
+        "<?xml version=\"1.0\"?><fontconfig>"
+        "<alias binding=\"same\"><family>monospace</family><prefer><family>JetBrains Mono</family></prefer></alias>"
+        "<alias binding=\"same\"><family>Courier New</family><accept><family>JetBrains Mono</family></accept></alias>"
+        "<alias binding=\"same\"><family>Courier</family><accept><family>JetBrains Mono</family></accept></alias>"
+        "<alias binding=\"same\"><family>Menlo</family><accept><family>JetBrains Mono</family></accept></alias>"
+        "<alias binding=\"same\"><family>Consolas</family><accept><family>JetBrains Mono</family></accept></alias>"
+        "<alias binding=\"same\"><family>sans-serif</family><prefer><family>Inter</family></prefer></alias>"
+        "<alias binding=\"same\"><family>system-ui</family><prefer><family>Inter</family></prefer></alias>"
+        "<alias binding=\"same\"><family>serif</family><prefer><family>Inter</family></prefer></alias>"
+        "<alias binding=\"same\"><family>emoji</family><prefer><family>Noto Color Emoji</family></prefer></alias>"
+        "</fontconfig>";
+    FcConfigParseAndLoadFromMemory(FcConfigGetCurrent(), reinterpret_cast<const FcChar8*>(aliases), FcTrue);
+}
+#endif
+
 void FontCache::platformInit()
 {
     // It's fine to call FcInit multiple times per the documentation.
     if (!FcInit())
         ASSERT_NOT_REACHED();
+#if defined(__ARIAOS4__)
+    addSystemFontAliases();
+#endif
 }
 
 static int fontWeightToFontconfigWeight(FontSelectionValue weight)
