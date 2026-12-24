@@ -3,7 +3,7 @@
 // clib4 malloc only returns memory to the system when a whole region is empty, so big temporary
 // buffers placed between long-lived small blocks stay pinned and the process grows without bound.
 // Blocks >= LargeThreshold are served straight from exec AllocVec so FreeVec gives them back at once.
-// Everything else still goes to clib4 malloc.
+// Everything else still goes to clib4 malloc; on ARiAOS4 ARM blocks up to 8 KB have arenas of their own (below).
 //
 // Hooked in with the linker (--wrap=malloc,calloc,realloc,free,memalign,malloc_usable_size on the Odyssey
 // target), so every caller in the executable (WTF, cairo, freetype, curl, sqlite...) is covered and any
@@ -397,13 +397,214 @@ size_t slabSize(void* p)
     return n;
 }
 
+// ---- small blocks ----
+//
+// clib4 has one heap and one kernel mutex for the whole program, which every malloc() and free() takes: 18% of the
+// time of a script-heavy page went there on the Pi 400, and a compiler thread only added waiting. Up to SmallMax bytes
+// the blocks come from here instead: a few arenas, each with a free list per size. A thread starts at the arena its
+// stack points to and goes on to the next when that one is taken, so nobody ever waits. An arena that collects too
+// many free blocks (one thread allocates, another frees) hands them to the shared lists in batches.
+// The class of a block is that of its 64 KB page, so blocks carry no header.
+
+#if defined(__ARIAOS4__) && defined(__arm__)
+#define OWB_SMALL_ARENAS 1
+#else
+#define OWB_SMALL_ARENAS 0
+#endif
+
+#if OWB_SMALL_ARENAS
+
+constexpr size_t SmallMax = 8 * 1024;
+constexpr unsigned SmallClasses = 48; // 32 steps of 16 bytes to 512, then 4 per doubling
+constexpr unsigned SmallArenas = 8;
+constexpr unsigned SmallPageShift = 16;
+constexpr size_t SmallPage = 1u << SmallPageShift;
+constexpr size_t SmallChunk = 2 * 1024 * 1024;
+
+struct FreeBlock {
+    FreeBlock* next;
+    FreeBlock* nextBatch; // only in the first block of a batch on a shared list
+};
+
+struct SmallLock {
+    std::atomic<uint32_t> taken { 0 };
+    bool tryLock() { return !taken.load(std::memory_order_relaxed) && !taken.exchange(1, std::memory_order_acquire); }
+    void unlock() { taken.store(0, std::memory_order_release); }
+};
+
+struct alignas(64) SmallArena {
+    SmallLock lock;
+    struct { FreeBlock* free; uint32_t count; } bin[SmallClasses];
+};
+
+struct alignas(64) SmallShared {
+    SmallLock lock;
+    FreeBlock* batches; // each of smallBatch() blocks
+    char* bump;         // what is left of the class's newest page
+    char* bumpEnd;
+};
+
+struct SmallChunkHeader { SmallChunkHeader* next; };
+
+SmallArena s_arena[SmallArenas];
+SmallShared s_shared[SmallClasses];
+SmallLock s_chunkLock;
+SmallChunkHeader* s_chunks;
+char* s_pages;
+char* s_pagesEnd;
+uint8_t s_pageClass[1u << (32 - SmallPageShift)]; // class + 1, 0 = not ours
+
+inline unsigned smallClass(size_t n) // n <= SmallMax
+{
+    if (n <= 512)
+        return n ? (n - 1) >> 4 : 0;
+    unsigned top = 31 - __builtin_clz(static_cast<uint32_t>(n - 1)); // 9..12
+    return 32 + (top - 9) * 4 + (((n - 1) >> (top - 2)) & 3);
+}
+
+inline size_t smallClassSize(unsigned c)
+{
+    if (c < 32)
+        return (c + 1) << 4;
+    c -= 32;
+    return static_cast<size_t>(5 + (c & 3)) << (7 + (c >> 2));
+}
+
+inline unsigned smallBatch(unsigned c)
+{
+    unsigned n = 8192 / smallClassSize(c);
+    return n > 64 ? 64 : n < 4 ? 4 : n;
+}
+
+inline int smallPageClass(void* p) { return static_cast<int>(s_pageClass[reinterpret_cast<uintptr_t>(p) >> SmallPageShift]) - 1; }
+
+inline unsigned smallHome()
+{
+    uintptr_t sp = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+    return ((sp >> 20) * 0x9E3779B1u) >> 29;
+}
+
+// A fresh page for class 'c'; its shared lock is held.
+bool smallNewPage(unsigned c)
+{
+    if (!s_chunkLock.tryLock())
+        return false;
+    if (s_pages == s_pagesEnd) {
+        char* base = static_cast<char*>(AllocVec(SmallChunk + SmallPage, MEMF_SHARED));
+        if (!base) {
+            s_chunkLock.unlock();
+            return false;
+        }
+        auto* chunk = reinterpret_cast<SmallChunkHeader*>(base);
+        chunk->next = s_chunks;
+        s_chunks = chunk;
+        s_pages = reinterpret_cast<char*>((reinterpret_cast<uintptr_t>(base) + sizeof(SmallChunkHeader) + SmallPage - 1) & ~(SmallPage - 1));
+        s_pagesEnd = s_pages + SmallChunk - SmallPage; // the header may have cost the last page
+    }
+    char* page = s_pages;
+    s_pages += SmallPage;
+    s_chunkLock.unlock();
+    s_pageClass[reinterpret_cast<uintptr_t>(page) >> SmallPageShift] = c + 1;
+    size_t size = smallClassSize(c);
+    s_shared[c].bump = page;
+    s_shared[c].bumpEnd = page + SmallPage / size * size;
+    return true;
+}
+
+// Fills the empty bin 'c' of a locked arena.
+bool smallRefill(SmallArena& a, unsigned c)
+{
+    SmallShared& shared = s_shared[c];
+    if (!shared.lock.tryLock())
+        return false;
+    unsigned want = smallBatch(c);
+    if (FreeBlock* batch = shared.batches) {
+        shared.batches = batch->nextBatch;
+        shared.lock.unlock();
+        a.bin[c].free = batch;
+        a.bin[c].count = want;
+        return true;
+    }
+    if (shared.bump == shared.bumpEnd && !smallNewPage(c)) {
+        shared.lock.unlock();
+        return false;
+    }
+    size_t size = smallClassSize(c);
+    unsigned left = (shared.bumpEnd - shared.bump) / size;
+    unsigned n = left < want ? left : want;
+    char* p = shared.bump;
+    shared.bump += n * size;
+    shared.lock.unlock();
+    a.bin[c].free = reinterpret_cast<FreeBlock*>(p);
+    a.bin[c].count = n;
+    for (unsigned i = 1; i < n; i++, p += size)
+        reinterpret_cast<FreeBlock*>(p)->next = reinterpret_cast<FreeBlock*>(p + size);
+    reinterpret_cast<FreeBlock*>(p)->next = nullptr;
+    return true;
+}
+
+// nullptr when clib4 has to serve the request: no memory for a page, or every arena taken this instant.
+void* smallAlloc(size_t n)
+{
+    unsigned c = smallClass(n);
+    unsigned home = smallHome();
+    for (unsigned i = 0; i < SmallArenas; i++) {
+        SmallArena& a = s_arena[(home + i) % SmallArenas];
+        if (!a.lock.tryLock())
+            continue;
+        auto& bin = a.bin[c];
+        if (!bin.free && !smallRefill(a, c)) {
+            a.lock.unlock();
+            continue;
+        }
+        FreeBlock* b = bin.free;
+        bin.free = b->next;
+        bin.count--;
+        a.lock.unlock();
+        return b;
+    }
+    return nullptr;
+}
+
+void smallFree(void* p, unsigned c)
+{
+    auto* b = static_cast<FreeBlock*>(p);
+    unsigned home = smallHome();
+    for (unsigned i = 0;; i++) { // some arena is free within a few instructions: holders never wait
+        SmallArena& a = s_arena[(home + i) % SmallArenas];
+        if (!a.lock.tryLock()) {
+            if (i % (SmallArenas * 16) == SmallArenas * 16 - 1)
+                Reschedule(); // all their holders were preempted
+            continue;
+        }
+        auto& bin = a.bin[c];
+        b->next = bin.free;
+        bin.free = b;
+        unsigned batch = smallBatch(c);
+        if (++bin.count >= 4 * batch && s_shared[c].lock.tryLock()) {
+            FreeBlock* first = bin.free;
+            FreeBlock* last = first;
+            for (unsigned k = 1; k < batch; k++)
+                last = last->next;
+            bin.free = last->next;
+            bin.count -= batch;
+            last->next = nullptr;
+            first->nextBatch = s_shared[c].batches;
+            s_shared[c].batches = first;
+            s_shared[c].lock.unlock();
+        }
+        a.lock.unlock();
+        return;
+    }
+}
+
+#endif // OWB_SMALL_ARENAS
+
 // The program's end: after every other destructor (the lowest priority a program may use), and so after the threads
 // were joined. What is still allocated goes back to the system.
 __attribute__((destructor(101), used)) void giveBackAll()
 {
-    if (s_slabReady.load(std::memory_order_acquire) != 2)
-        return;
-    slabLock();
+    slabLock(); // sets the lock up when nothing large was ever asked for
     s_givenBack.store(true, std::memory_order_release);
     while (LargeLink* link = s_large) {
         s_large = link->next;
@@ -414,6 +615,12 @@ __attribute__((destructor(101), used)) void giveBackAll()
     s_slab.count = 0;
     memset(s_slab.avail, 0, sizeof(s_slab.avail));
     memset(s_slab.spare, 0, sizeof(s_slab.spare));
+#if OWB_SMALL_ARENAS
+    while (SmallChunkHeader* chunk = s_chunks) {
+        s_chunks = chunk->next;
+        FreeVec(chunk);
+    }
+#endif
     slabUnlock();
 }
 
@@ -435,6 +642,12 @@ void* __wrap_malloc(size_t n)
 {
     if (n >= LargeThreshold)
         return largeAlloc(n, 16, false);
+#if OWB_SMALL_ARENAS
+    if (n <= SmallMax && !s_givenBack.load(std::memory_order_relaxed)) {
+        if (void* p = smallAlloc(n))
+            return p;
+    }
+#endif
     return smallTrack(__real_malloc(n));
 }
 
@@ -445,6 +658,14 @@ void* __wrap_calloc(size_t count, size_t size)
     size_t n = count * size;
     if (n >= LargeThreshold)
         return largeAlloc(n, 16, true);
+#if OWB_SMALL_ARENAS
+    if (n <= SmallMax) {
+        void* p = __wrap_malloc(n);
+        if (p)
+            memset(p, 0, n);
+        return p;
+    }
+#endif
     return smallTrack(__real_calloc(count, size));
 }
 
@@ -455,6 +676,10 @@ void* __wrap_memalign(size_t alignment, size_t n)
         return slabAlloc(c);
     if (n >= LargeThreshold)
         return largeAlloc(n, alignment, false);
+#if OWB_SMALL_ARENAS
+    if (alignment <= 16)
+        return __wrap_malloc(n);
+#endif
     return smallTrack(__real_memalign(alignment, n));
 }
 
@@ -466,6 +691,12 @@ void __wrap_free(void* p)
     // another program's memory by now), and the C library takes back its own heap by itself.
     if (s_givenBack.load(std::memory_order_acquire))
         return;
+#if OWB_SMALL_ARENAS
+    if (int c = smallPageClass(p); c >= 0) {
+        smallFree(p, c);
+        return;
+    }
+#endif
     if (slabFree(p))
         return;
     if (auto* h = largeHeader(p)) {
@@ -480,6 +711,10 @@ size_t __wrap_malloc_usable_size(void* p)
 {
     if (!p)
         return 0;
+#if OWB_SMALL_ARENAS
+    if (int c = smallPageClass(p); c >= 0)
+        return smallClassSize(c);
+#endif
     if (size_t n = slabSize(p))
         return n;
     if (auto* h = largeHeader(p))
@@ -496,6 +731,19 @@ void* __wrap_realloc(void* p, size_t n)
         return nullptr;
     }
 
+#if OWB_SMALL_ARENAS
+    if (int c = smallPageClass(p); c >= 0) {
+        size_t have = smallClassSize(c);
+        if (n <= have && (n > have / 2 || have <= 64))
+            return p;
+        void* q = __wrap_malloc(n);
+        if (!q)
+            return nullptr;
+        memcpy(q, p, n < have ? n : have);
+        __wrap_free(p);
+        return q;
+    }
+#endif
     if (size_t slot = slabSize(p)) {
         if (n <= slot)
             return p;
