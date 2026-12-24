@@ -16,6 +16,12 @@
 #include <proto/muimaster.h>
 #include <intuition/intuition.h>
 
+#if OS(AMIGAOS)
+// clib4 has a dprintf() of its own, with a file descriptor
+#undef dprintf
+#define dprintf DebugPrintF
+#endif
+
 namespace WebCore {
 namespace Acinerella {
 
@@ -112,7 +118,17 @@ size_t AcinerellaAudioRequest::push(const uint8_t *frames, const size_t byteCoun
 
     if (max > 0)
     {
+#if OS(AMIGAOS) && CPU(LITTLE_ENDIAN)
+        // AHI samples are big endian on every machine
+        max &= ~size_t(1);
+        for (size_t i = 0; i < max; i += 2)
+        {
+            m_buffer[m_bufferUsed + i] = frames[i + 1];
+            m_buffer[m_bufferUsed + i + 1] = frames[i];
+        }
+#else
         memcpy(m_buffer + m_bufferUsed, frames, max);
+#endif
         m_bufferUsed += max;
     }
 
@@ -529,7 +545,8 @@ void AcinerellaAudioDecoder::ahiThreadEntryPoint()
 {
     DTHREAD(dprintf("[AD]%s: started\n", __func__));
 
-    auto requestA = AcinerellaAudioRequest::create(m_audioRate, m_audioChannels);
+    // The samples are always stereo, whatever the source has (AC_AUDIO_OUTPUT_16_2)
+    auto requestA = AcinerellaAudioRequest::create(m_audioRate, 2);
     auto requestB = AcinerellaAudioRequest::create(requestA);
 
     if (!requestA || !requestB || !requestA->isValid() || !requestB->isValid())
@@ -565,32 +582,30 @@ void AcinerellaAudioDecoder::ahiThreadEntryPoint()
 	{
 		ULONG signals = Wait(mpSigBit | comSigBit);
   
-        if (mpSigBit && signals)
+        if (mpSigBit & signals)
         {
-            auto requestComplete = AcinerellaAudioRequest::poll(requestA, requestB);
-            
-            if (!!requestComplete)
+            // both requests may have come back for one signal
+            while (auto requestComplete = AcinerellaAudioRequest::poll(requestA, requestB))
             {
                 if (requestComplete->isEOF())
                 {
                     DTHREAD(dprintf("[AD]%s: ended!\n", __func__));
                     ended = true;
                 }
-                else
+
+                // Also for the requests filled after the end of the file: they are the last second and a half
+                desiredPosition = requestComplete->timeToAnnounce();
+
+                if (requestComplete->timeToAnnounce() > nextPositionToAnnounce)
                 {
-                    desiredPosition = requestComplete->timeToAnnounce();
-                
-                    if (requestComplete->timeToAnnounce() > nextPositionToAnnounce)
-                    {
-                        nextPositionToAnnounce = requestComplete->timeToAnnounce() + 0.2;
-                        dispatch([this, positionToAnnounce(requestComplete->timeToAnnounce()), protectedThis(Ref{*this})]() {
-                            if (!m_ahiThreadShuttingDown)
-                            {
-                                m_position = positionToAnnounce;
-                                onPositionChanged();
-                            }
-                        });
-                    }
+                    nextPositionToAnnounce = requestComplete->timeToAnnounce() + 0.2;
+                    dispatch([this, positionToAnnounce(requestComplete->timeToAnnounce()), protectedThis(Ref{*this})]() {
+                        if (!m_ahiThreadShuttingDown)
+                        {
+                            m_position = positionToAnnounce;
+                            onPositionChanged();
+                        }
+                    });
                 }
 
                 if (playing)

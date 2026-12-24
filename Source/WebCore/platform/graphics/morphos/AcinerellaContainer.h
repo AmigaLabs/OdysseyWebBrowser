@@ -133,9 +133,9 @@ protected:
 	RefPtr<AcinerellaDecoder>        m_videoDecoder;
 
 	double                           m_duration = 0.0;
-	double                           m_position;
+	double                           m_position = 0.0;
 	double                           m_volume = 1.f;
-	double                           m_seekingPosition;
+	double                           m_seekingPosition = 0.0;
 	bool                             m_muted = false;
 	bool                             m_canSeek = true;
 	bool                             m_isSeeking = false;

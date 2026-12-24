@@ -30,6 +30,13 @@ public:
 
     virtual String extraDefaultStyleSheet() override;
 
+#if ENABLE(VIDEO)
+    String mediaControlsStyleSheet() override;
+    Vector<String, 2> mediaControlsScripts() override;
+    String mediaControlsBase64StringForIconNameAndType(const String&, const String&) override;
+    String mediaControlsFormattedStringForDuration(double) override;
+#endif
+
     virtual bool supportsHover() const override { return true; }
 
     virtual std::optional<Seconds> caretBlinkInterval() const override;

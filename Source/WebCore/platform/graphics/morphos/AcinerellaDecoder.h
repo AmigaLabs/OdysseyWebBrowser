@@ -117,6 +117,9 @@ public:
 
 	void play();
 	void pause(bool willSeek = false);
+	// What is decoded after the next flush package and lies before this time is not played: a stream
+	// starts again at a keyframe before the time asked for
+	void setSeekTarget(double time) { m_nextSeekTarget = time; }
 	virtual bool isPlaying() const = 0;
     bool isEnded() const;
 
@@ -196,6 +199,8 @@ protected:
 	bool                               m_isLive = false;
 	bool                               m_isHLS = false;
     bool                               m_enabled = false;
+	std::atomic<double>                m_nextSeekTarget { -1.0 };
+	double                             m_seekTarget = -1.0;
 	
 	Deque<AcinerellaDecodedFrame>      m_decodedFrames;
 	Lock                               m_lock;
@@ -210,7 +215,7 @@ protected:
 	bool                               m_droppingFrames = false;
 	bool                               m_droppingUntilKeyFrame = false;
 	bool                               m_needsKF = false;
-	double                             m_dropToPTS;
+	double                             m_dropToPTS = 0.0;
 };
 
 }

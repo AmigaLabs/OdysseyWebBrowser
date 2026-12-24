@@ -589,6 +589,9 @@ EXTERN double ac_get_package_duration(lp_ac_instance pacInstance, lp_ac_package 
 
 EXTERN void ac_decoder_fake_seek(lp_ac_decoder pDecoder);
 EXTERN void ac_decoder_set_loopfilter(lp_ac_decoder pDecoder, int lflevel);
+
+// Leave out the frames no other frame needs, to get quickly to a later one
+EXTERN void ac_decoder_set_skip_nonref(lp_ac_decoder pDecoder, int skip);
 #ifdef __cplusplus
 } //end extern "C"
 #endif

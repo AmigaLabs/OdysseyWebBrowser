@@ -20,6 +20,9 @@
 #include <libavutil/common.h>
 #include <libavutil/error.h>
 
+#if OS(AMIGAOS)
+#define ODYSSEY
+#endif
 #include <proto/dos.h>
 #include <proto/exec.h>
 #include <dos/dos.h>
@@ -28,7 +31,7 @@
 #define DIO(x)
 #define DM(x) 
 #define DSAMPLES(x)
-#define DINIT(x) 
+#define DINIT(x)
 #define DNERR(x)
 #define DN 0
 #define DNVIDEOONLY 0
@@ -36,6 +39,11 @@
 
 // #pragma GCC optimize ("O0")
 // #define DEBUG_FILE
+
+#if OS(AMIGAOS)
+#undef dprintf
+#define dprintf DebugPrintF
+#endif
 
 namespace WebCore {
 
@@ -201,23 +209,100 @@ void MediaSourceChunkReader::terminate()
 	m_thread = nullptr;
 }
 
+// Reads the length of an EBML element identifier or size; 0 if there is no whole one
+static size_t readEBMLNumber(std::span<const uint8_t> data, bool keepMarker, uint64_t& value, bool& unknown)
+{
+    if (data.empty() || !data[0])
+        return 0;
+
+    size_t length = 1;
+    for (uint8_t mask = 0x80; !(data[0] & mask); mask >>= 1)
+        length++;
+    if (data.size() < length)
+        return 0;
+
+    value = keepMarker ? data[0] : data[0] & ((1 << (8 - length)) - 1);
+    for (size_t i = 1; i < length; i++)
+        value = (value << 8) | data[i];
+    unknown = value == (uint64_t(1) << (7 * length)) - 1;
+    return length;
+}
+
+// The size of the initialization segment the data begins with, 0 if it does not begin with a whole one
+size_t MediaSourceChunkReader::initializationSize(std::span<const uint8_t> data)
+{
+    size_t position = 0;
+
+    if (data.size() >= 4 && data[0] == 0x1a && data[1] == 0x45 && data[2] == 0xdf && data[3] == 0xa3)
+    {
+        bool hasTracks = false;
+        while (position < data.size())
+        {
+            uint64_t id = 0, size = 0;
+            bool unknown = false;
+            size_t idLength = readEBMLNumber(data.subspan(position), true, id, unknown);
+            if (!idLength)
+                return 0;
+            if (id == 0x1f43b675) // Cluster
+                return hasTracks ? position : 0;
+            size_t sizeLength = readEBMLNumber(data.subspan(position + idLength), false, size, unknown);
+            if (!sizeLength)
+                return 0;
+            position += idLength + sizeLength;
+            if (id == 0x18538067) // Segment: go on with what is in it
+                continue;
+            if (unknown || size > data.size() - position)
+                return 0;
+            if (id == 0x1654ae6b) // Tracks
+                hasTracks = true;
+            position += size;
+        }
+        return hasTracks ? position : 0;
+    }
+
+    while (data.size() - position >= 8)
+    {
+        auto box = data.subspan(position);
+        uint64_t size = (uint32_t(box[0]) << 24) | (box[1] << 16) | (box[2] << 8) | box[3];
+        size_t header = 8;
+        if (size == 1)
+        {
+            if (box.size() < 16)
+                return 0;
+            size = 0;
+            for (int i = 8; i < 16; i++)
+                size = (size << 8) | box[i];
+            header = 16;
+        }
+        if (size < header || size > box.size() || !memcmp(box.data() + 4, "moof", 4) || !memcmp(box.data() + 4, "mdat", 4))
+            return 0;
+        position += size;
+        if (!memcmp(box.data() + 4, "moov", 4))
+            return position;
+    }
+    return 0;
+}
+
 int MediaSourceChunkReader::analyzeHeader(Ref<SharedBuffer>& buffer, ac_initialization_segment_stream* streams, size_t streamsMax)
 {
-    unsigned char tmp[1024];
-    buffer->copyTo(std::span(tmp, std::min(sizeof(tmp), buffer->size())));
+    size_t size = initializationSize(buffer->span());
+    if (!size)
+        size = std::min<size_t>(1024, buffer->size());
+    Vector<uint8_t> header(buffer->span().first(size));
+    uint8_t* tmp = header.data();
 
     int tracks = 0;
-    if (WebMParser::isWebM(tmp, sizeof(tmp)))
+    if (WebMParser::isWebM(tmp, size))
     {
         WebMParser parser;
-        tracks = parser.parse(tmp, sizeof(tmp), streams, streamsMax);
+        tracks = parser.parse(tmp, size, streams, streamsMax);
     }
     else
     {
-        tracks = ac_is_initialization_segment(tmp, std::min(sizeof(tmp), buffer->size()), streams, streamsMax);
+        tracks = ac_is_initialization_segment(tmp, size, streams, streamsMax);
     }
 
-    DSAMPLES(dprintf("%s: tracks %d webm %d\n", __PRETTY_FUNCTION__, tracks, WebMParser::isWebM(tmp, sizeof(tmp))));
+    DSAMPLES(dprintf("%s: tracks %d webm %d\n", __PRETTY_FUNCTION__, tracks, WebMParser::isWebM(tmp, size)));
 
     return tracks;
 }

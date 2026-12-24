@@ -6,6 +6,9 @@
 struct VLayerHandle;
 struct Window;
 struct Library;
+struct AVFrame;
+struct SwsContext;
+typedef struct _cairo_surface cairo_surface_t;
 
 namespace WebCore {
 namespace Acinerella {
@@ -69,6 +72,9 @@ protected:
 
 	void pullThreadEntryPoint();
 	void blitFrameLocked();
+#if OS(AMIGAOS)
+	void publishFrame(const AVFrame *frame);
+#endif
 	void showFirstFrame(bool lock);
 	
 	void updateOverlayCoords();
@@ -113,6 +119,17 @@ protected:
 	uint32_t               m_overlayFillColor = 0;
 	struct ::VLayerHandle *m_overlayHandle = nullptr;
 	struct ::Window       *m_overlayWindow = nullptr;
+
+#if OS(AMIGAOS)
+	Lock             m_convertLock; // m_swsContext, one conversion at a time
+	SwsContext      *m_swsContext = nullptr;
+	Lock             m_paintLock; // the members below
+	cairo_surface_t *m_paintSurface = nullptr;
+	cairo_surface_t *m_spareSurface = nullptr;
+	int              m_paintWidth = 0;
+	int              m_paintHeight = 0;
+	MonotonicTime    m_repaintRequested;
+#endif
 };
 
 }

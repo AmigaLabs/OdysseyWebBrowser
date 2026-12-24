@@ -76,6 +76,7 @@ public:
     enum class DecodeResult { InitialInitialize, Reinitialize, Samples };
 
     using DecodePromise = NativePromise<DecodeResult, void>;
+    static size_t initializationSize(std::span<const uint8_t>);
     Ref<DecodePromise> decodeAsync(Ref<SharedBuffer>&&);
 
 	void getSamples(MediaSamplesList& outSamples);

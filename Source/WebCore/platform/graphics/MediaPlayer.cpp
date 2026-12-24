@@ -76,7 +76,7 @@
 #endif
 #endif // USE(GSTREAMER)
 
-#if OS(MORPHOS)
+#if OS(MORPHOS) || OS(AMIGAOS)
 #include "morphos/MediaPlayerPrivateMorphOS.h"
 #define PlatformMediaEngineClassName MediaPlayerPrivateMorphOS
 #endif
@@ -352,7 +352,7 @@ static void buildMediaEnginesVector() WTF_REQUIRES_LOCK(mediaEngineVectorLock)
     MediaPlayerPrivateHolePunch::registerMediaEngine(addMediaEngine);
 #endif
 
-#if ENABLE(VIDEO) && OS(MORPHOS)
+#if ENABLE(VIDEO) && (OS(MORPHOS) || OS(AMIGAOS))
     MediaPlayerPrivateMorphOS::registerMediaEngine(addMediaEngine);
 #endif
 
@@ -521,7 +521,7 @@ MediaPlayer::~MediaPlayer()
 void MediaPlayer::invalidate()
 {
     m_client = nullMediaPlayerClient();
-#if OS(MORPHOS)
+#if OS(MORPHOS) || OS(AMIGAOS)
     if (m_private)
         m_private->cancelLoad(); // force cleanup - some sites will heavily leak otherwise
 #endif
@@ -600,7 +600,7 @@ const MediaPlayerFactory* MediaPlayer::nextBestMediaEngine(const MediaPlayerFact
     parameters.allowedMediaVideoCodecIDs = allowedMediaVideoCodecIDs();
     parameters.allowedMediaAudioCodecIDs = allowedMediaAudioCodecIDs();
     parameters.allowedMediaCaptionFormatTypes = allowedMediaCaptionFormatTypes();
-#if OS(MORPHOS)
+#if OS(MORPHOS) || OS(AMIGAOS)
     parameters.page = client().mediaPlayerPage();
 #endif
 
@@ -1720,7 +1720,7 @@ bool MediaPlayer::isGStreamerHolePunchingEnabled()
 }
 #endif
 
-#if OS(MORPHOS)
+#if OS(MORPHOS) || OS(AMIGAOS)
 void MediaPlayer::selectHLSStream(const String& url)
 {
 	if (m_private)

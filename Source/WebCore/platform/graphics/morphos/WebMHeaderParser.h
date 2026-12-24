@@ -7,6 +7,9 @@
 #define ID_TRACK_ENTRY  0xAE
 #define ID_TRACK_TYPE   0x83
 #define ID_CODEC_ID     0x86
+#define ID_VIDEO        0xE0
+#define ID_PIXEL_WIDTH  0xB0
+#define ID_PIXEL_HEIGHT 0xBA
 
 #define TRACK_TYPE_VIDEO 1
 #define TRACK_TYPE_AUDIO 2
@@ -30,7 +33,7 @@ public:
     {
         if (length < 8)
             return false;
-        return ((uint32_t *)(header))[0] == 0x1a45dfa3 ? true : false;
+        return header[0] == 0x1a && header[1] == 0x45 && header[2] == 0xdf && header[3] == 0xa3;
     }
 
 protected:
@@ -160,6 +163,7 @@ protected:
                                 size_t entry_off = 0;
                                 uint8_t track_type = 0;
                                 char codec_id[64] = {0};
+                                int width = 0, height = 0;
 
                                 while (entry_off < tlen) {
                                     uint64_t eid, elen;
@@ -174,6 +178,21 @@ protected:
                                     } else if (eid == ID_CODEC_ID && elen < sizeof(codec_id)) {
                                         memcpy(codec_id, edata, elen);
                                         codec_id[elen] = 0;
+                                    } else if (eid == ID_VIDEO && elen <= tlen - entry_off - eid_len - elen_len) {
+                                        size_t video_off = 0;
+                                        while (video_off < elen) {
+                                            uint64_t vid, vlen;
+                                            size_t vid_len, vlen_len;
+                                            if (!read_id(edata + video_off, elen - video_off, &vid, &vid_len)) break;
+                                            if (!read_vint(edata + video_off + vid_len, elen - video_off - vid_len, &vlen, &vlen_len)) break;
+                                            video_off += vid_len + vlen_len;
+                                            if (vlen > elen - video_off) break;
+                                            if (vid == ID_PIXEL_WIDTH && vlen <= 4)
+                                                width = (int)parse_uint(edata + video_off, vlen);
+                                            else if (vid == ID_PIXEL_HEIGHT && vlen <= 4)
+                                                height = (int)parse_uint(edata + video_off, vlen);
+                                            video_off += vlen;
+                                        }
                                     }
 
                                     entry_off += eid_len + elen_len + elen;
@@ -185,6 +204,8 @@ protected:
 
                                 if (track_type == TRACK_TYPE_VIDEO) {
                                     info->type = AC_STREAM_TYPE_VIDEO;
+                                    info->typeData.video.width = width;
+                                    info->typeData.video.height = height;
                                     stccpy(info->codecName, codec_id, sizeof(info->codecName));
                                     info->duration = duration;
                                     info->bitrate = 0;

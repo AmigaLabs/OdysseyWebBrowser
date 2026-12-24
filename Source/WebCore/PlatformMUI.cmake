@@ -97,7 +97,9 @@ if (ARiAOS4_ARM)
 endif ()
 
 
-if (ENABLE_VIDEO AND ENABLE_VIDEO_TRACK)
+if (ENABLE_VIDEO)
+    list(APPEND WebCore_LIBRARIES ${FFMPEG_LIBRARIES})
+    list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES ${FFMPEG_INCLUDE_DIRS})
     list(APPEND WebCore_SOURCES
         platform/graphics/morphos/acinerella.c
         platform/graphics/morphos/AcinerellaAudioDecoder.cpp
@@ -113,6 +115,7 @@ if (ENABLE_VIDEO AND ENABLE_VIDEO_TRACK)
         platform/graphics/morphos/MediaPlayerPrivateMorphOS.cpp
         platform/graphics/morphos/MediaSampleMorphOS.cpp
         platform/graphics/morphos/MediaSourceBufferPrivateMorphOS.cpp
+        platform/graphics/morphos/MediaSourceChunkReader.cpp
         platform/graphics/morphos/MediaSourcePrivateMorphOS.cpp
         platform/graphics/morphos/VideoTrackPrivateMorphOS.cpp
     )
@@ -145,3 +148,22 @@ list(APPEND WebCore_INCLUDE_DIRECTORIES
     ${ZLIB_INCLUDE_DIRS}
 )
 
+if (ENABLE_VIDEO)
+    # The controls of <video> and <audio>: the ones of the Adwaita theme, used by RenderThemeMorphOS.cpp
+    list(APPEND WebCore_USER_AGENT_STYLE_SHEETS
+        ${WebCore_DERIVED_SOURCES_DIR}/ModernMediaControls.css
+    )
+    list(APPEND WebCore_USER_AGENT_SCRIPTS
+        ${WebCore_DERIVED_SOURCES_DIR}/ModernMediaControls.js
+    )
+    set(WebCore_USER_AGENT_SCRIPTS_DEPENDENCIES ${WEBCORE_DIR}/platform/mui/RenderThemeMorphOS.cpp)
+
+    file(GLOB MEDIA_CONTROL_ICONS "${WEBCORE_DIR}/Modules/modern-media-controls/images/adwaita/*.*")
+    add_custom_command(
+        OUTPUT ${WebCore_DERIVED_SOURCES_DIR}/MediaControlIcons.h
+        DEPENDS ${WEBCORE_DIR}/platform/mui/make-media-control-icons.py ${MEDIA_CONTROL_ICONS}
+        COMMAND ${PYTHON_EXECUTABLE} ${WEBCORE_DIR}/platform/mui/make-media-control-icons.py ${WebCore_DERIVED_SOURCES_DIR}/MediaControlIcons.h ${MEDIA_CONTROL_ICONS}
+        VERBATIM)
+    list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/MediaControlIcons.h)
+    set_source_files_properties(${WEBCORE_DIR}/platform/mui/RenderThemeMorphOS.cpp platform/mui/RenderThemeMorphOS.cpp PROPERTIES OBJECT_DEPENDS ${WebCore_DERIVED_SOURCES_DIR}/MediaControlIcons.h)
+endif ()

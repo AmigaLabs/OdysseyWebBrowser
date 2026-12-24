@@ -17,8 +17,11 @@
 #include <dos/dos.h>
 #include <proto/muimaster.h>
 
+extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libswscale/swscale.h>
+}
 
 #include <cairo.h>
 
@@ -67,7 +70,9 @@ AcinerellaVideoDecoder::AcinerellaVideoDecoder(AcinerellaDecoderClient* client, 
     if (decoder)
         ac_decoder_set_loopfilter(decoder, int(m_client->streamSettings().m_loopFilter));
 	
+#if !OS(AMIGAOS)
     m_cgxVideo = OpenLibrary("cgxvideo.library", 43);
+#endif
  
 	m_pullThread = Thread::create("Acinerella Video Pump"_s, [this] {
 		pullThreadEntryPoint();
@@ -77,7 +82,21 @@ AcinerellaVideoDecoder::AcinerellaVideoDecoder(AcinerellaDecoderClient* client, 
 
 AcinerellaVideoDecoder::~AcinerellaVideoDecoder()
 {
-#if !OS(AMIGAOS)
+#if OS(AMIGAOS)
+	if (!!m_pullThread)
+	{
+		m_terminating = true;
+		m_pullEvent.signal();
+		m_frameEvent.signal();
+		m_pullThread->waitForCompletion();
+		m_pullThread = nullptr;
+	}
+	sws_freeContext(m_swsContext);
+	if (m_paintSurface)
+		cairo_surface_destroy(m_paintSurface);
+	if (m_spareSurface)
+		cairo_surface_destroy(m_spareSurface);
+#else
 
 	D(dprintf("\033[35m[VD]%s: %p\033[0m\n", __func__, this));
 	
@@ -166,7 +185,6 @@ void AcinerellaVideoDecoder::onThreadShutdown()
 
 void AcinerellaVideoDecoder::onTerminate()
 {
-#if !OS(AMIGAOS)
 	D(dprintf("\033[35m[VD]%s: %p\033[0m\n", __func__, this));
 	m_pullEvent.signal();
 	m_frameEvent.signal();
@@ -175,6 +193,7 @@ void AcinerellaVideoDecoder::onTerminate()
 	m_pullThread = nullptr;
 	D(dprintf("\033[35m[VD]%s: %p done\033[0m\n", __func__, this));
 
+#if !OS(AMIGAOS)
 	auto lock = Locker(m_lock);
 	if (m_overlayHandle)
 	{
@@ -204,7 +223,11 @@ void AcinerellaVideoDecoder::onFrameDecoded(const AcinerellaDecodedFrame &frame)
     #endif
 
 	m_pullEvent.signal();
+#if OS(AMIGAOS)
+	if (!m_didShowFirstFrame)
+#else
 	if (!m_didShowFirstFrame && m_overlayHandle)
+#endif
 	{
 	// caled under locks!
 		showFirstFrame(false);
@@ -224,7 +247,6 @@ void AcinerellaVideoDecoder::flush(bool willSeek)
     if (willSeek)
         m_hasAudioPosition = false;
 	m_bufferedSeconds = 0;
-	m_frameCount = 0;
 	m_liveTimeCode = 0;
 }
 
@@ -397,6 +419,11 @@ void AcinerellaVideoDecoder::onCoolDown()
 	setOverlayWindowCoords(nullptr, 0, 0, 0, 0, 0, 0, 0, 0);
 }
 
+#if OS(AMIGAOS)
+void AcinerellaVideoDecoder::updateOverlayCoords()
+{
+}
+#else
 void AcinerellaVideoDecoder::updateOverlayCoords()
 {
 	int offsetX = 0;
@@ -441,7 +468,120 @@ void AcinerellaVideoDecoder::updateOverlayCoords()
 			m_overlayWindow->Height));
 	}
 }
+#endif
 
+#if OS(AMIGAOS)
+void AcinerellaVideoDecoder::paint(GraphicsContext& gc, const FloatRect& rect)
+{
+	cairo_surface_t* surface = nullptr;
+	int x = roundf(rect.x()), y = roundf(rect.y());
+	int width = roundf(rect.maxX()) - x, height = roundf(rect.maxY()) - y;
+
+	if (width <= 0 || height <= 0)
+		return;
+
+	{
+		Locker lock { m_paintLock };
+		// The next frames come in this size (sws_scale() is far quicker with an even width)
+		m_paintWidth = (width + 1) & ~1;
+		m_paintHeight = height;
+		m_repaintRequested = MonotonicTime();
+		if (m_paintSurface)
+			surface = cairo_surface_reference(m_paintSurface);
+	}
+
+	if (!surface)
+		return;
+
+	int surfaceWidth = cairo_image_surface_get_width(surface);
+	int surfaceHeight = cairo_image_surface_get_height(surface);
+	cairo_t* cr = gc.platformContext()->cr();
+
+	cairo_save(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
+	cairo_translate(cr, x, y);
+	cairo_rectangle(cr, 0, 0, width, height);
+	cairo_clip(cr);
+	if (surfaceWidth != ((width + 1) & ~1) || surfaceHeight != height)
+		cairo_scale(cr, double(width) / surfaceWidth, double(height) / surfaceHeight);
+	cairo_set_source_surface(cr, surface, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+	cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	cairo_surface_destroy(surface);
+}
+
+// Converts a frame to the pixels of the page, away from the main thread, and asks for a repaint
+void AcinerellaVideoDecoder::publishFrame(const AVFrame *frame)
+{
+	if (!frame || !frame->data[0] || frame->width <= 0 || frame->height <= 0)
+		return;
+
+	Locker convertLock { m_convertLock };
+	int width, height;
+	cairo_surface_t* surface = nullptr;
+
+	{
+		Locker lock { m_paintLock };
+		width = m_paintWidth ? m_paintWidth : frame->width;
+		height = m_paintHeight ? m_paintHeight : frame->height;
+		std::swap(surface, m_spareSurface);
+	}
+
+	// A surface the main thread still draws from is left to it
+	if (surface && (cairo_surface_get_reference_count(surface) != 1
+		|| cairo_image_surface_get_width(surface) != width || cairo_image_surface_get_height(surface) != height))
+	{
+		cairo_surface_destroy(surface);
+		surface = nullptr;
+	}
+	if (!surface)
+		surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
+	if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS)
+	{
+		cairo_surface_destroy(surface);
+		return;
+	}
+
+	m_swsContext = sws_getCachedContext(m_swsContext, frame->width, frame->height, AVPixelFormat(frame->format),
+		width, height, AV_PIX_FMT_RGB32, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
+	if (!m_swsContext)
+	{
+		cairo_surface_destroy(surface);
+		return;
+	}
+
+	bool bt709 = frame->colorspace == AVCOL_SPC_BT709 || (frame->colorspace == AVCOL_SPC_UNSPECIFIED && frame->height >= 720);
+	const int *matrix = sws_getCoefficients(bt709 ? SWS_CS_ITU709 : SWS_CS_ITU601);
+	sws_setColorspaceDetails(m_swsContext, matrix, frame->color_range == AVCOL_RANGE_JPEG, matrix, 1, 0, 1 << 16, 1 << 16);
+
+	uint8_t *data[4] = { cairo_image_surface_get_data(surface), nullptr, nullptr, nullptr };
+	int stride[4] = { cairo_image_surface_get_stride(surface), 0, 0, 0 };
+	cairo_surface_flush(surface);
+	sws_scale(m_swsContext, frame->data, frame->linesize, 0, frame->height, data, stride);
+	cairo_surface_mark_dirty(surface);
+
+	bool wantsRepaint = false;
+	{
+		Locker lock { m_paintLock };
+		m_spareSurface = m_paintSurface;
+		m_paintSurface = surface;
+
+		// One request at a time; an old one may have been lost with a hidden page
+		auto now = MonotonicTime::now();
+		if (now - m_repaintRequested > 1_s)
+		{
+			m_repaintRequested = now;
+			wantsRepaint = true;
+		}
+	}
+
+	if (wantsRepaint && m_client)
+		m_client->onDecoderWantsToRender(Ref{*this});
+}
+#else
 void AcinerellaVideoDecoder::paint(GraphicsContext& gc, const FloatRect& rect)
 {
 	WebCore::GraphicsContextCairo *context = gc.platformContext();
@@ -465,7 +605,15 @@ void AcinerellaVideoDecoder::paint(GraphicsContext& gc, const FloatRect& rect)
 		m_client->onDecoderRenderUpdate(Ref{*this});
 	}
 }
+#endif
 
+#if OS(AMIGAOS)
+void AcinerellaVideoDecoder::blitFrameLocked()
+{
+	if (m_decodedFrames.size())
+		publishFrame(ac_get_frame_real(m_decodedFrames.first().frame()));
+}
+#else
 void AcinerellaVideoDecoder::blitFrameLocked()
 {
 	if (m_overlayHandle && m_decodedFrames.size())
@@ -580,6 +728,7 @@ void AcinerellaVideoDecoder::blitFrameLocked()
 		}
 	}
 }
+#endif
 
 void AcinerellaVideoDecoder::pullThreadEntryPoint()
 {
@@ -593,7 +742,11 @@ void AcinerellaVideoDecoder::pullThreadEntryPoint()
 #ifdef FORCEDECODE
 		if (m_playing && !m_terminating)
 #else
+#if OS(AMIGAOS)
+		if ((!m_didShowFirstFrame || m_playing) && !m_terminating)
+#else
 		if ((!m_didShowFirstFrame || m_playing) && !m_terminating && m_overlayHandle)
+#endif
 #endif
 		{
 			// D(dprintf("\033[36m[VD]%s: %p nf\033[0m\n", __func__, this));
@@ -607,6 +760,9 @@ void AcinerellaVideoDecoder::pullThreadEntryPoint()
 
 				// Grab time point (disregarding time it takes to swap vlayer buffers)
 				auto timeDisplayed = MonotonicTime::now();
+#if OS(AMIGAOS)
+				AVFrame *frameToPublish = nullptr;
+#endif
 
 				{
 					auto lock = Locker(m_lock);
@@ -636,15 +792,23 @@ void AcinerellaVideoDecoder::pullThreadEntryPoint()
 					{
 						if (m_decodedFrames.size())
 						{
+#if !OS(AMIGAOS)
 							if (m_overlayHandle)
 								SwapVLayerBuffer(m_overlayHandle);
+#endif
 
 							// Store current frame's pts
 							pts = m_decodedFrames.first().pts();
 							m_position = pts;
 							
+#if OS(AMIGAOS)
+							// Converted below, while the decoder goes on
+							av_frame_free(&frameToPublish);
+							frameToPublish = av_frame_clone(ac_get_frame_real(m_decodedFrames.first().frame()));
+#else
 							// Blit the frame into overlay backbuffer
 							blitFrameLocked();
+#endif
 
 							// Pop the frame
 							m_decodedFrames.removeFirst();
@@ -660,13 +824,23 @@ void AcinerellaVideoDecoder::pullThreadEntryPoint()
 					}
 				}
 
-				bool changePosition = 0 == (m_frameCount % int(m_fps));
+#if OS(AMIGAOS)
+				if (frameToPublish)
+				{
+					publishFrame(frameToPublish);
+					av_frame_free(&frameToPublish);
+				}
+#endif
+
+				bool changePosition = 0 == (m_frameCount % std::max(1, int(m_fps)));
 
 				dispatch([this, changePosition, didShowFrame]() {
                     if (changePosition)
                     {
                         onPositionChanged();
+#if !OS(AMIGAOS)
                         HIDInput();
+#endif
                     }
 
 					if (didShowFrame && !m_didShowFirstFrame)

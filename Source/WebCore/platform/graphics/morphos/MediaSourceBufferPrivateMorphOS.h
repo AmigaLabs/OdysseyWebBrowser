@@ -76,6 +76,8 @@ public:
 private:
 	explicit MediaSourceBufferPrivateMorphOS(MediaSourcePrivateMorphOS*);
 
+    void decodeAppended(Ref<SharedBuffer>&&);
+    void initializationAppended();
     Ref<MediaPromise> appendInternal(Ref<SharedBuffer>&&) override;
     void abort() override;
     void resetParserStateInternal() override;
@@ -132,6 +134,7 @@ private:
     bool                                          m_enabled[Acinerella::AcinerellaMuxedBuffer::maxDecoders];
 	uint32_t                                      m_maxBuffer[Acinerella::AcinerellaMuxedBuffer::maxDecoders];
 	int                                           m_numDecoders = 0;
+    RefPtr<SharedBuffer> m_appendRest;
     std::optional<MediaPromise::Producer>         m_appendPromise;
 
     RefPtr<Thread>                                m_thread;

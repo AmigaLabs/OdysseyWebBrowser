@@ -14,6 +14,9 @@
 
 #include "HTMLMediaElement.h"
 #include "Frame.h"
+#include "FrameLoader.h"
+#include "FrameNetworkingContext.h"
+#include "LocalFrame.h"
 #include "Page.h"
 #include "CommonVM.h"
 #include <proto/exec.h>
@@ -41,6 +44,7 @@ public:
         return adoptRef(*new MediaPlayerPrivateMorphOS(player));
     }
 
+#if !OS(AMIGAOS)
     static bool isCGXVideoValid()
     {
         static bool checkDone = false;
@@ -63,6 +67,7 @@ public:
         }
         return valid;
     }
+#endif
 
     static void s_getSupportedTypes(HashSet<String>& types, bool withHLS)
     {
@@ -171,10 +176,12 @@ public:
     		return MediaPlayer::SupportsType::IsNotSupported;
 		}
 
+#if !OS(AMIGAOS)
         if (!isCGXVideoValid())
         {
     		return MediaPlayer::SupportsType::IsNotSupported;
 		}
+#endif
 
 		bool withHLS = MediaPlayerMorphOSSettings::settings().m_supportHLSForHost ? MediaPlayerMorphOSSettings::settings().m_supportHLSForHost(page, host) : true;
 
@@ -298,6 +305,12 @@ MediaPlayerPrivateMorphOS::~MediaPlayerPrivateMorphOS()
 
 void MediaPlayerPrivateMorphOS::registerMediaEngine(MediaEngineRegistrar registrar)
 {
+#if OS(AMIGAOS)
+	// The MUI interface has no window of its own for the player: nothing to tell it about a new stream.
+	auto& settings = MediaPlayerMorphOSSettings::settings();
+	if (!settings.m_load)
+		settings.m_load = [](MediaPlayer*, const String&, MediaPlayerMorphOSInfo&, MediaPlayerMorphOSStreamSettings&, Function<void()>&&) { };
+#endif
 	registrar(makeUnique<MediaPlayerFactoryMediaSourceMorphOS>());
 }
 
@@ -343,6 +356,17 @@ void MediaPlayerPrivateMorphOS::load(const String& url)
 	player->networkStateChanged();
 	m_readyState = MediaPlayer::ReadyState::HaveNothing;
 	player->readyStateChanged();
+
+#if OS(AMIGAOS)
+	// Requests carry the cookies of the page
+	if (Page* page = player->client().mediaPlayerPage()) {
+		if (RefPtr frame = dynamicDowncast<LocalFrame>(page->mainFrame())) {
+			static NeverDestroyed<RefPtr<NetworkingContext>> context;
+			context.get() = frame->loader().networkingContext();
+			MediaPlayerMorphOSSettings::settings().m_networkingContextForRequests = context.get().get();
+		}
+	}
+#endif
 
 	m_acinerella = Acinerella::Acinerella::create(this, url);
 }
@@ -964,6 +988,12 @@ void MediaPlayerPrivateMorphOS::accEnded()
     {
         player->timeChanged();
         player->characteristicChanged();
+
+        // A looping element has just asked for a seek to the start, which comes later:
+        // telling it now that the player is paused would pause the element for good.
+        if (player->isLooping())
+            return;
+
         player->playbackStateChanged();
 
         if (MediaPlayerMorphOSSettings::settings().m_pausedOrFinished)

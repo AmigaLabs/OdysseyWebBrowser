@@ -207,13 +207,15 @@ String Acinerella::referrer()
 
 void Acinerella::selectStream()
 {
-#if !OS(AMIGAOS)
-
 	HLSStreamInfo selected;
 	auto *hls = static_cast<AcinerellaNetworkBufferHLS*>(m_networkBuffer.get());
 
+#if OS(AMIGAOS)
+	constexpr UQUAD clock = 2000000000; // boards with several cores: 720p is fine
+#else
 	UQUAD clock = 0;
 	NewGetSystemAttrsA(&clock, sizeof(clock), SYSTEMINFOTYPE_PPC_CPUCLOCK, NULL);
+#endif
 
 	for (auto info : hls->streams())
 	{
@@ -275,7 +277,6 @@ void Acinerella::selectStream()
 		m_hlsStreamURL = selected.m_url;
 		hls->selectStream(selected);
 	}
-#endif	
 }
 
 void Acinerella::selectStream(const String& url, double position)
@@ -354,6 +355,11 @@ void Acinerella::startSeeking(double pos)
 	m_seekingPosition = pos;
 
 	if (m_audioDecoder)
+		m_audioDecoder->setSeekTarget(pos);
+	if (m_videoDecoder)
+		m_videoDecoder->setSeekTarget(pos);
+
+	if (m_audioDecoder)
 		m_audioDecoder->pause(true);
 	if (m_videoDecoder)
 		m_videoDecoder->pause(true);
@@ -372,12 +378,14 @@ void Acinerella::startSeeking(double pos)
 		muxer = m_muxer;
 	}
 
-	int direction = int(pos - currentPosition);
+	// Always to the keyframe before the position: with the one after it there would be no picture until then.
+	// One seek moves every stream, so the picture decides; the decoders leave out what comes before the position.
+	const int direction = -1;
+	bool seekVideo = acinerella && m_videoDecoder && acinerella->decoder(m_videoDecoder->index());
 
-	if (acinerella && m_videoDecoder && acinerella->decoder(m_videoDecoder->index()))
+	if (seekVideo)
 		ac_seek(acinerella->decoder(m_videoDecoder->index()), direction, int(pos * 1000.f)); // ac_seek takes millisecs
-
-	if (acinerella && m_audioDecoder && acinerella->decoder(m_audioDecoder->index()))
+	else if (acinerella && m_audioDecoder && acinerella->decoder(m_audioDecoder->index()))
 		ac_seek(acinerella->decoder(m_audioDecoder->index()), direction, int(pos * 1000.f)); // ac_seek takes millisecs
 
 	D(dprintf("ac%s(%p): ac_Seek done\n", __func__, this));
@@ -1016,6 +1024,9 @@ void Acinerella::onDecoderEnded(RefPtr<AcinerellaDecoder>)
 	m_paused = true;
 
 	WTF::callOnMainThread([this, protectedThis = Ref{*this}]() {
+		// The timer would report the last position before the end again
+		if (m_ended)
+			m_watchdogTimer.stop();
 		if (m_client)
 			m_client->accEnded();
 	});

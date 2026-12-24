@@ -2695,7 +2695,11 @@ void prefs_update(Object *obj, struct Data *data)
     if (FindToolType(data->diskobject ? data->diskobject->do_ToolTypes : NULL, "MSE"))
         sharedPreferences->setMediaSourceEnabled(true);
     else
+#if defined(__ARIAOS4__) && defined(__arm__)
+        sharedPreferences->setMediaSourceEnabled(!FindToolType(data->diskobject ? data->diskobject->do_ToolTypes : NULL, "NOMSE"));
+#else
         sharedPreferences->setMediaSourceEnabled(false);
+#endif
 
     if (data->ignoreSSLErrors)
         CurlContext::singleton().sslHandle().setIgnoreSSLErrors(true);

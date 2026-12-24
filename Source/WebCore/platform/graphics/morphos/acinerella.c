@@ -35,6 +35,13 @@
 #define codecpar codec
 #endif
 
+#define AC_NEW_CHANNEL_LAYOUT (LIBAVCODEC_VERSION_MAJOR >= 60)
+#if AC_NEW_CHANNEL_LAYOUT
+#define AC_CHANNELS(c) ((c)->ch_layout.nb_channels)
+#else
+#define AC_CHANNELS(c) ((c)->channels)
+#endif
+
 #define MIN(X, Y) (((X) < (Y)) ? (X) : (Y))
 #define MAX(X, Y) (((X) > (Y)) ? (X) : (Y))
 
@@ -327,6 +334,8 @@ static int read_packet(void *opaque, uint8_t *buf, int buf_size)
 {
     struct ac_buffer_data *bd = (struct ac_buffer_data *)opaque;
     buf_size = FFMIN(buf_size, bd->size);
+    if (buf_size <= 0)
+        return AVERROR_EOF;
     memcpy(buf, bd->ptr, buf_size);
     bd->ptr  += buf_size;
     bd->size -= buf_size;
@@ -386,9 +395,9 @@ int CALL_CONVT ac_is_initialization_segment(uint8_t *buf, int bufsize,
         for (int i = 0; i < ret; i++)
         {
             AVStream *stream;
-            AVCodecContext *codec_ctx;
+            AVCodecParameters *codec_ctx;
             stream = fmt_ctx->streams[i];
-            codec_ctx = stream->codec;
+            codec_ctx = stream->codecpar;
             
             stccpy(streamInfo[i].codecName, avcodec_get_name(codec_ctx->codec_id), sizeof(streamInfo[i].codecName));
             streamInfo[i].bitrate = codec_ctx->bit_rate;
@@ -397,7 +406,7 @@ int CALL_CONVT ac_is_initialization_segment(uint8_t *buf, int bufsize,
             int64_t duration = stream->duration;
             if (duration != AV_NOPTS_VALUE) {
                 AVRational tb = stream->time_base;
-                streamInfo[i].duration = (double)duration * av_q2d(tb);
+                streamInfo[i].duration = (double)duration * av_q2d(tb) * 1000.0; // milliseconds, as in WebM
             }
 
        
@@ -410,7 +419,7 @@ int CALL_CONVT ac_is_initialization_segment(uint8_t *buf, int bufsize,
 
                 case AVMEDIA_TYPE_AUDIO:
                     streamInfo[i].type = AC_STREAM_TYPE_AUDIO;
-                    streamInfo[i].typeData.audio.channels = codec_ctx->channels;
+                    streamInfo[i].typeData.audio.channels = AC_CHANNELS(codec_ctx);
                     if (0 == streamInfo[i].typeData.audio.channels)
                         streamInfo[i].typeData.audio.channels = 2; // fallback
                     streamInfo[i].typeData.audio.frequency = codec_ctx->sample_rate;
@@ -751,7 +760,7 @@ void CALL_CONVT ac_get_stream_info(lp_ac_instance pacInstance, int nb,
 			info->additional_info.audio_info.samples_per_second =
 			    self->pFormatCtx->streams[nb]->codecpar->sample_rate;
 			info->additional_info.audio_info.channel_count =
-			    self->pFormatCtx->streams[nb]->codecpar->channels;
+			    AC_CHANNELS(self->pFormatCtx->streams[nb]->codecpar);
 
 			// Set bit depth
 			switch (self->pFormatCtx->streams[nb]->codecpar->format) {
@@ -802,8 +811,8 @@ void CALL_CONVT ac_get_stream_info(lp_ac_instance pacInstance, int nb,
 lp_ac_package CALL_CONVT ac_read_package(lp_ac_instance pacInstance) {
 	if (NULL == pacInstance)
 		return NULL;
-	if (NULL == ((lp_ac_data)(pacInstance))->pFormatCtx->internal)
-		return NULL; // why?
+	if (NULL == ((lp_ac_data)(pacInstance))->pFormatCtx->iformat)
+		return NULL; // not opened
 
 	// Allocate the result packet
 	lp_ac_package_data pkt;
@@ -900,7 +909,16 @@ static void *ac_create_video_decoder(lp_ac_instance pacInstance,
 	          avcodec_find_decoder(pDecoder->pCodecCtx->codec_id));
 
 	// Open codec
+#if defined(__amigaos__) && defined(__arm__)
+	// Decode on several processors; a system that has no thread to give refuses the codec, then use one
+	pDecoder->pCodecCtx->thread_count = 3;
+	if (avcodec_open2(pDecoder->pCodecCtx, pDecoder->pCodec, NULL) < 0) {
+		pDecoder->pCodecCtx->thread_count = 1;
+		AV_ERR(avcodec_open2(pDecoder->pCodecCtx, pDecoder->pCodec, NULL));
+	}
+#else
 	AV_ERR(avcodec_open2(pDecoder->pCodecCtx, pDecoder->pCodec, NULL));
+#endif
 
 	// Reserve frame variables
 	ERR(pDecoder->pFrame = av_frame_alloc());
@@ -937,6 +955,11 @@ error:
 void ac_decoder_set_loopfilter(lp_ac_decoder pDecoder, int lflevel)
 {
     ((lp_ac_video_decoder)pDecoder)->pCodecCtx->skip_loop_filter = lflevel;
+}
+
+void ac_decoder_set_skip_nonref(lp_ac_decoder pDecoder, int skip)
+{
+    ((lp_ac_video_decoder)pDecoder)->pCodecCtx->skip_frame = skip ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
 }
 
 int ac_get_audio_rate(lp_ac_decoder pDecoder)
@@ -998,36 +1021,59 @@ static void *ac_create_audio_decoder(lp_ac_instance pacInstance,
 	// from the channel count.
 	const enum AVSampleFormat fmt = pCodecCtx->sample_fmt;
 	const int rate = pCodecCtx->sample_rate;
+#if AC_NEW_CHANNEL_LAYOUT
+	const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+	AVChannelLayout layout = pCodecCtx->ch_layout;
+	if (layout.order == AV_CHANNEL_ORDER_UNSPEC)
+		av_channel_layout_default(&layout, pCodecCtx->ch_layout.nb_channels);
+	const bool isStereo = av_channel_layout_compare(&layout, &stereo) == 0;
+#else
 	const int64_t layout =
 	    pCodecCtx->channel_layout
 	        ? pCodecCtx->channel_layout
 	        : av_get_default_channel_layout(pCodecCtx->channels);
+	const bool isStereo = layout == AV_CH_LAYOUT_STEREO;
+#endif
 
 	// Always output AV_CH_LAYOUT_STEREO, AV_SAMPLE_FMT_S16, maximum 48kHz
 	bool needSWR = false;
 	if (pacInstance->audio_rate != rate)
 		needSWR = true;
-	if (pacInstance->audio_output_format == AC_AUDIO_OUTPUT_16_2 && (layout != AV_CH_LAYOUT_STEREO || fmt != AV_SAMPLE_FMT_S16))
+	if (pacInstance->audio_output_format == AC_AUDIO_OUTPUT_16_2 && (!isStereo || fmt != AV_SAMPLE_FMT_S16))
 		needSWR = true;
 	if (pacInstance->audio_output_format != AC_AUDIO_OUTPUT_16_2)
 		needSWR = true;
 
 	if (needSWR) {
+#if AC_NEW_CHANNEL_LAYOUT
+		const AVChannelLayout mono = AV_CHANNEL_LAYOUT_MONO;
+		const AVChannelLayout *desiredLayout = &stereo;
+#else
 		int64_t desiredLayout = AV_CH_LAYOUT_STEREO;
+#endif
 		int desiredFmt = AV_SAMPLE_FMT_S16;
 
 		if (pacInstance->audio_output_format == AC_AUDIO_OUTPUT_FLOAT_1)
 		{
 			desiredFmt = AV_SAMPLE_FMT_FLT;
+#if AC_NEW_CHANNEL_LAYOUT
+			desiredLayout = &mono; // downmix
+#else
 			desiredLayout = AV_CH_STEREO_LEFT; // downmix
+#endif
 		}
 		else if (pacInstance->audio_output_format == AC_AUDIO_OUTPUT_FLOAT_2)
 		{
 			desiredFmt = AV_SAMPLE_FMT_FLT;
 		}
 
+#if AC_NEW_CHANNEL_LAYOUT
+		AV_ERR(swr_alloc_set_opts2(&pDecoder->pSwrCtx, desiredLayout, desiredFmt, pacInstance->audio_rate,
+			&layout, fmt, rate, 0, NULL));
+#else
 		ERR(pDecoder->pSwrCtx = swr_alloc_set_opts(NULL, desiredLayout, desiredFmt, pacInstance->audio_rate,
 			layout, fmt, rate, 0, NULL));
+#endif
 
 		AV_ERR(swr_init(pDecoder->pSwrCtx));
 	}
@@ -1074,8 +1120,7 @@ lp_ac_decoder CALL_CONVT ac_create_decoder_ex(lp_ac_instance pacInstance, int nb
 
 const char *ac_codec_name(lp_ac_instance pacInstance, int nb) {
 	lp_ac_data self = ((lp_ac_data)(pacInstance));
-	AVCodecContext *pCodecCtx = self->pFormatCtx->streams[nb]->codec;
-	return avcodec_get_name(pCodecCtx->codec_id);
+	return avcodec_get_name(self->pFormatCtx->streams[nb]->codecpar->codec_id);
 }
 
 lp_ac_decoder_frame ac_alloc_decoder_frame(lp_ac_decoder decoder)
@@ -1134,7 +1179,13 @@ ac_receive_frame_rc ac_receive_frame(lp_ac_decoder pDecoder, lp_ac_decoder_frame
 	
 	if (rc >= 0)
 	{
-		pFrame->timecode = pDecoder->timecode; // is this correct?
+		pFrame->timecode = pDecoder->timecode;
+		// Frames come out in display order, packets go in in decoding order: with B frames the time of
+		// the last packet is the time of another frame.
+		if (pDecoder->type == AC_DECODER_TYPE_VIDEO && frame->pFrame->best_effort_timestamp != AV_NOPTS_VALUE) {
+			pFrame->timecode = frame->pFrame->best_effort_timestamp *
+				av_q2d(((lp_ac_data)pDecoder->pacInstance)->pFormatCtx->streams[pDecoder->stream_index]->time_base);
+		}
 		frame->needs_unref = 1;
 		
 		if (pDecoder->type == AC_DECODER_TYPE_AUDIO) {
@@ -1209,8 +1260,9 @@ ac_push_package_rc ac_push_package(lp_ac_decoder pDecoder, lp_ac_package pPackag
 	switch (rc)
 	{
 	case 0:
-		// Create a valid timecode
-		if (((lp_ac_package_data)pPackage)->pts > 0) {
+		// Create a valid timecode. The first package of a file is at 0: without it, a jump back
+		// to the start kept the time from before the jump.
+		if (((lp_ac_package_data)pPackage)->pts != AV_NOPTS_VALUE) {
 			lp_ac_decoder_data dec_dat = (lp_ac_decoder_data)pDecoder;
 
 			dec_dat->last_timecode = pDecoder->timecode;

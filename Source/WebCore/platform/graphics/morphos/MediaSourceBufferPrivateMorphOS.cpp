@@ -31,7 +31,7 @@
 #define DN 0
 #define DNVIDEOONLY 0
 #define DNERR(x)
-#define DAPPEND(x) // do { if (m_audioDecoderMask != 0) x; } while (0);
+#define DAPPEND(x)
 #define DBR(x)
 #define DRMS(x)
 #define DENABLED(x)
@@ -44,6 +44,12 @@
 
 // #pragma GCC optimize ("O0")
 // #define DEBUG_FILE
+
+#if OS(AMIGAOS)
+// clib4 has a dprintf() of its own, with a file descriptor
+#undef dprintf
+#define dprintf DebugPrintF
+#endif
 
 namespace WebCore {
 
@@ -84,6 +90,30 @@ Ref<MediaPromise> MediaSourceBufferPrivateMorphOS::appendInternal(Ref<SharedBuff
 
     m_appendPromise.emplace();
 
+    // The reader takes an initialization segment on its own; the media after it in the same append comes next
+    m_appendRest = nullptr;
+    size_t initializationSize = MediaSourceChunkReader::initializationSize(buffer->span());
+    if (initializationSize && initializationSize < buffer->size())
+    {
+        m_appendRest = SharedBuffer::create(buffer->span().subspan(initializationSize));
+        decodeAppended(SharedBuffer::create(buffer->span().first(initializationSize)));
+    }
+    else
+        decodeAppended(WTFMove(buffer));
+
+    return *m_appendPromise;
+}
+
+void MediaSourceBufferPrivateMorphOS::initializationAppended()
+{
+    if (RefPtr rest = std::exchange(m_appendRest, nullptr); rest && m_reader)
+        decodeAppended(rest.releaseNonNull());
+    else
+        m_appendPromise->resolve();
+}
+
+void MediaSourceBufferPrivateMorphOS::decodeAppended(Ref<SharedBuffer>&& buffer)
+{
     m_reader->decodeAsync(std::move(buffer))->then(RunLoop::main(),[protectedThis = Ref { *this }, this](MediaSourceChunkReader::DecodeResult result) {
         DAPPEND(dprintf("[MS][%c]appendInternal result %d\n", m_audioDecoderMask == 0 ?'V':'A', int(result)));
         if (!m_appendPromise)
@@ -93,14 +123,14 @@ Ref<MediaPromise> MediaSourceBufferPrivateMorphOS::appendInternal(Ref<SharedBuff
         {
         case MediaSourceChunkReader::DecodeResult::InitialInitialize:
             if (initialize(InitializeMode::First))
-                m_appendPromise->resolve();
+                initializationAppended();
             else
                 m_appendPromise->reject(PlatformMediaError::ParsingError);
             break;
 
         case MediaSourceChunkReader::DecodeResult::Reinitialize:
             if (initialize(InitializeMode::Next))
-                m_appendPromise->resolve();
+                initializationAppended();
             else
                 m_appendPromise->reject(PlatformMediaError::DecoderCreationError);
             break;
@@ -117,8 +147,6 @@ Ref<MediaPromise> MediaSourceBufferPrivateMorphOS::appendInternal(Ref<SharedBuff
         if (m_appendPromise)
             m_appendPromise->reject(PlatformMediaError::AppendError);
     });
-
-    return *m_appendPromise;
 }
 
 bool MediaSourceBufferPrivateMorphOS::appendComplete()
@@ -196,6 +224,7 @@ void MediaSourceBufferPrivateMorphOS::willSeek(double time)
 	{
 		if (!!m_decoders[i])
 		{
+			m_decoders[i]->setSeekTarget(time);
 			m_decoders[i]->pause(true);
 		}
 	}

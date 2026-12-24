@@ -37,6 +37,9 @@
 #include "RenderStyleSetters.h"
 #include "RenderView.h"
 #include "UserAgentStyleSheets.h"
+#if ENABLE(VIDEO)
+#include "UserAgentScripts.h"
+#endif
 #include "LocalizedStrings.h"
 #include "StringTruncator.h"
 #include "TimeRanges.h"
@@ -51,6 +54,10 @@
 #define D(x)
 
 extern char *utf8_to_local(const char *);
+
+#if ENABLE(VIDEO)
+#include "MediaControlIcons.h"
+#endif
 
 namespace WebCore {
 
@@ -237,6 +244,41 @@ String RenderThemeBal::extraDefaultStyleSheet()
 {
     return String("");
 }
+
+#if ENABLE(VIDEO)
+String RenderThemeBal::mediaControlsStyleSheet()
+{
+    return StringImpl::createWithoutCopying(ModernMediaControlsUserAgentStyleSheet);
+}
+
+Vector<String, 2> RenderThemeBal::mediaControlsScripts()
+{
+    return { StringImpl::createWithoutCopying(ModernMediaControlsJavaScript) };
+}
+
+String RenderThemeBal::mediaControlsBase64StringForIconNameAndType(const String& iconName, const String& iconType)
+{
+    auto name = makeString(iconName, '.', iconType).utf8();
+    for (auto& icon : mediaControlIcons) {
+        if (!strcmp(icon.name, name.data()))
+            return String::fromLatin1(icon.data);
+    }
+    return emptyString();
+}
+
+String RenderThemeBal::mediaControlsFormattedStringForDuration(double seconds)
+{
+    if (!std::isfinite(seconds))
+        return emptyString();
+    unsigned total = static_cast<unsigned>(std::abs(seconds));
+    char text[32];
+    if (total >= 3600)
+        snprintf(text, sizeof(text), "%u:%02u:%02u", total / 3600, total / 60 % 60, total % 60);
+    else
+        snprintf(text, sizeof(text), "%u:%02u", total / 60, total % 60);
+    return String::fromLatin1(text);
+}
+#endif
 
 std::optional<Seconds> RenderThemeBal::caretBlinkInterval() const
 {

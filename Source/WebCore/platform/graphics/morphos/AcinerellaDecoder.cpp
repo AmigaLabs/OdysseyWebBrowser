@@ -182,6 +182,7 @@ bool AcinerellaDecoder::decodeNextFrame()
 				ac_flush_buffers(decoder);
 				flush(false);
 			}
+			m_seekTarget = m_nextSeekTarget.exchange(-1.0);
 
 			return true;
 		}
@@ -192,6 +193,9 @@ bool AcinerellaDecoder::decodeNextFrame()
 
             if (!acceptPackage(buffer, pts))
                 return true;
+
+			if (isVideo())
+				ac_decoder_set_skip_nonref(decoder, m_seekTarget >= 0.0 && pts < m_seekTarget - 0.5);
 
 			if (m_droppingFrames)
 			{
@@ -251,6 +255,16 @@ bool AcinerellaDecoder::decodeNextFrame()
 						EP_EVENTSTR(buffer);
 					}
 #endif
+					if (m_seekTarget >= 0.0)
+					{
+						if (frame.pts() < m_seekTarget - 0.02)
+						{
+							// not there yet
+							m_decoderEOF = false;
+							break;
+						}
+						m_seekTarget = -1.0;
+					}
 					auto lock = Locker(m_lock);
 					onFrameDecoded(frame);
 					DNF(dprintf("[%s]%s: decoded frame @ %f\033[0m\n", isAudio() ? "\033[33mA":"\033[35mV", __func__, float(frame.frame()->timecode)));

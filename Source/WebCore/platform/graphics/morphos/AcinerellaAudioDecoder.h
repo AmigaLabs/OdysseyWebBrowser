@@ -60,7 +60,7 @@ private:
     size_t   m_bufferUsed = 0;
     uint8_t  m_buffer[sAudioBufferSize];
     size_t   m_continuation = sizeof(m_buffer);
-    double   m_timeToAnnounce;
+    double   m_timeToAnnounce = 0.0;
     bool     m_pending = false;
     bool     m_paused = false;
     bool     m_isEOF = false;
