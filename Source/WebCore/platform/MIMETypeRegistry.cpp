@@ -470,7 +470,11 @@ std::unique_ptr<MIMETypeRegistryThreadGlobalData> MIMETypeRegistry::createMIMETy
         "image/png"_s,
         "image/jpeg"_s,
         "image/gif"_s,
-#elif OS(MORPHOS) || OS(AMIGAOS)
+#elif OS(AMIGAOS)
+        "image/png"_s,
+        "image/jpeg"_s,
+        "image/webp"_s,
+#elif OS(MORPHOS)
         "image/png"_s,
         "image/jpeg"_s,
         "image/tiff"_s,
