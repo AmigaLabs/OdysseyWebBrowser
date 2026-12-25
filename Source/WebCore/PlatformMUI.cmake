@@ -96,6 +96,12 @@ if (ARiAOS4_ARM)
     list(APPEND WebCore_SOURCES platform/mui/GLStubsARiAOS4.c)
 endif ()
 
+if (ENABLE_WEBGL)
+    # GraphicsContextGLMUI takes its place
+    list(REMOVE_ITEM WebCore_SOURCES platform/graphics/texmap/GraphicsContextGLTextureMapperANGLE.cpp)
+    list(APPEND WebCore_SOURCES platform/graphics/cairo/GraphicsContextGLCairo.cpp platform/mui/GraphicsContextGLMUI.cpp)
+endif ()
+
 
 if (ENABLE_VIDEO)
     list(APPEND WebCore_LIBRARIES ${FFMPEG_LIBRARIES})

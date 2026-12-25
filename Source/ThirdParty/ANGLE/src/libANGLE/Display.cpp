@@ -65,6 +65,8 @@
 #        endif
 #    elif defined(ANGLE_PLATFORM_ANDROID)
 #        include "libANGLE/renderer/gl/egl/android/DisplayAndroid.h"
+#    elif defined(ANGLE_PLATFORM_AMIGA)
+#        include "libANGLE/renderer/gl/amiga/DisplayAmiga.h"
 #    else
 #        error Unsupported OpenGL platform.
 #    endif
@@ -454,6 +456,10 @@ rx::DisplayImpl *CreateDisplayFromAttribs(EGLAttrib displayType,
             impl = nullptr;
             break;
 
+#    elif defined(ANGLE_PLATFORM_AMIGA)
+            impl = new rx::DisplayAmiga(state);
+            break;
+
 #    else
 #        error Unsupported OpenGL platform.
 #    endif
@@ -498,6 +504,8 @@ rx::DisplayImpl *CreateDisplayFromAttribs(EGLAttrib displayType,
             }
 #    elif defined(ANGLE_PLATFORM_ANDROID)
             impl = new rx::DisplayAndroid(state);
+#    elif defined(ANGLE_PLATFORM_AMIGA)
+            impl = new rx::DisplayAmiga(state);
 #    else
             // No GLES support on this platform, fail display creation.
             impl = nullptr;

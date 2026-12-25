@@ -45,7 +45,8 @@ enum class ThrottlingReason : uint8_t {
     AggressiveThermalMitigation     = 1 << 5,
 };
 
-#if OS(MORPHOS) || OS(AMIGAOS)
+// 10 frames a second is for the PowerPC machines; the ARM ones have the speed for the usual rates.
+#if (OS(MORPHOS) || OS(AMIGAOS)) && !CPU(ARM)
 constexpr const Seconds FullSpeedAnimationInterval { 100_ms };
 constexpr const Seconds HalfSpeedThrottlingAnimationInterval { 500_ms };
 constexpr const Seconds AggressiveThrottlingAnimationInterval { 10_s };

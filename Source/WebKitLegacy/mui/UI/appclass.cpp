@@ -975,7 +975,12 @@ static void TimerFunc(void)
 {
     struct MsgPort * TimerMP;
     struct timerequest TimerIO;
+#if CPU(ARM)
+    // Every timer of the page is late by up to this much: 14 ms would halve 60 frames a second
+    const int Interval = 4000;
+#else
     const int Interval = 14000;
+#endif
 
     TimerMP = CreateMsgPort();
 

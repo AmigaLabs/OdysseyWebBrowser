@@ -190,7 +190,11 @@ void WebPreferences::initializeDefaultSettings()
     m_privatePrefs[WebKitOfflineWebApplicationCacheEnabledPreferenceKey] = "1";
     m_privatePrefs[WebKitPaintNativeControlsPreferenceKey] = "1";
     m_privatePrefs[WebKitUseHighResolutionTimersPreferenceKey] = "1"; // TRUE
+#if ENABLE(WEBGL)
+    m_privatePrefs[WebKitWebGLEnabledPreferenceKey] = "1";
+#else
     m_privatePrefs[WebKitWebGLEnabledPreferenceKey] = "0";
+#endif
     m_privatePrefs[WebKitDNSPrefetchingEnabledPreferenceKey] = "0";
     m_privatePrefs[WebKitMemoryInfoEnabledPreferenceKey] = "0";
     m_privatePrefs[WebKitHyperlinkAuditingEnabledPreferenceKey] = "1";

@@ -5611,6 +5611,12 @@ void WebGLRenderingContextBase::prepareForDisplay()
 {
     if (!m_context)
         return;
+#if PLATFORM(MUI)
+    // The page is painted outside the rendering update: paint() may have prepared this frame before the update asks
+    // for it. Another round would present the drawing buffer after its clear, an empty one.
+    if (!m_compositingResultsNeedUpdating)
+        return;
+#endif
     ASSERT(m_compositingResultsNeedUpdating);
 
     clearIfComposited(CallerTypeOther);
