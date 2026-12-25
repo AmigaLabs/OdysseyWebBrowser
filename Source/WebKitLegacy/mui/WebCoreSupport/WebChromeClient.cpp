@@ -562,37 +562,38 @@ void WebChromeClient::exitVideoFullscreenForVideoElement(WebCore::HTMLVideoEleme
 
 #if ENABLE(FULLSCREEN_API)
 
-bool WebChromeClient::supportsFullScreenForElement(const WebCore::Element& element, bool)
+bool WebChromeClient::supportsFullScreenForElement(const WebCore::Element&, bool)
 {
-#if ENABLE(VIDEO)
-    //kprintf("supportsFullScreenForElement %d %d\n", element && element->isMediaElement(), element && element->isMediaElement());
-    return element.isMediaElement();
-#else
-    return false;
-#endif
+    // Players put their own controls around the video and ask for the whole box
+    return true;
 }
 
 void WebChromeClient::enterFullScreenForElement(WebCore::Element& element, WebCore::HTMLMediaElementEnums::VideoFullscreenMode mode, CompletionHandler<void(ExceptionOr<void>)>&& willEnterFullscreen, CompletionHandler<bool(bool)>&& didEnterFullscreen)
 {
-    //kprintf("enterFullScreenForElement\n");
-    willEnterFullscreen(element.document().fullscreenManager().willEnterFullscreen(element, mode));
-    m_webView->enterFullScreenForElement(&element);
-    didEnterFullscreen(true); // shortcut: FullscreenManager::didEnterFullscreen() is private in 2.48, always reports success, use public API when exposed
+    auto result = element.document().fullscreenManager().willEnterFullscreen(element, mode);
+    bool refused = result.hasException();
+    willEnterFullscreen(WTFMove(result));
+    if (refused) {
+        didEnterFullscreen(false);
+        return;
+    }
+
     m_fullScreenElement = &element;
+    m_webView->enterFullScreenForElement(&element);
+    didEnterFullscreen(true);
 }
 
-void WebChromeClient::exitFullScreenForElement(WebCore::Element*, CompletionHandler<void()>&& completionHandler)
+void WebChromeClient::exitFullScreenForElement(WebCore::Element* givenElement, CompletionHandler<void()>&& completionHandler)
 {
-    //kprintf("exitFullScreenForElement\n");
+    // The given element may be null, or gone from the page: the one that was saved is better.
+    RefPtr<WebCore::Element> element = std::exchange(m_fullScreenElement, nullptr);
+    if (!element)
+        element = givenElement;
 
-    // The element passed into this function is not reliable, i.e. it could
-    // be null. In addition the parameter may be disappearing in the future.
-    // So we use the reference to the element we saved above.
-    ASSERT(m_fullScreenElement);
-    m_fullScreenElement->document().fullscreenManager().willExitFullscreen();
-    m_webView->exitFullScreenForElement(m_fullScreenElement.get());
-    m_fullScreenElement->document().fullscreenManager().didExitFullscreen([completionHandler = WTFMove(completionHandler)](auto) mutable { completionHandler(); });
-    m_fullScreenElement = nullptr;
+    if (element)
+        element->document().fullscreenManager().willExitFullscreen();
+    m_webView->exitFullScreenForElement(element.get());
+    completionHandler(); // the manager finishes there, with didExitFullscreen()
 }
 
 #endif

@@ -173,6 +173,13 @@ public:
     void setHasSoftwareFilters(bool hasSoftwareFilters) { m_hasSoftwareFilters = hasSoftwareFilters; }
     bool hasSoftwareFilters() const { return m_hasSoftwareFilters; }
 
+    // Some layer keeps the result of its filter: what is repainted inside of it has to tell it
+    void setHasKeptFilterResults() { m_hasKeptFilterResults = true; }
+    bool hasKeptFilterResults() const { return m_hasKeptFilterResults; }
+    // Changes with each repaint of the whole view, which stands for the repaints of all that it contains
+    void forgetAllFilterResults() const { ++m_filterResultsGeneration; }
+    unsigned filterResultsGeneration() const { return m_filterResultsGeneration; }
+
     uint64_t rendererCount() const { return m_rendererCount; }
     void didCreateRenderer() { ++m_rendererCount; }
     void didDestroyRenderer() { --m_rendererCount; }
@@ -281,6 +288,8 @@ private:
     unsigned m_renderersWithOutlineCount { 0 };
 
     bool m_hasSoftwareFilters { false };
+    bool m_hasKeptFilterResults { false };
+    mutable unsigned m_filterResultsGeneration { 0 };
     bool m_needsRepaintHackAfterCompositingLayerUpdateForDebugOverlaysOnly { false };
     bool m_needsEventRegionUpdateForNonCompositedFrame { false };
 

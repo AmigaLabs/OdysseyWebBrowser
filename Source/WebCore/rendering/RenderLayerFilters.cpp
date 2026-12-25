@@ -39,6 +39,7 @@
 #include "Logging.h"
 #include "RenderSVGShape.h"
 #include "RenderStyleInlines.h"
+#include "RenderView.h"
 #include <wtf/NeverDestroyed.h>
 #include <wtf/TZoneMallocInlines.h>
 
@@ -138,8 +139,50 @@ IntOutsets RenderLayerFilters::calculateOutsets(RenderElement& renderer, const F
     return CSSFilter::calculateOutsets(renderer, operations, targetBoundingBox);
 }
 
+// A wide blur leaves no detail: computed on a smaller image it looks the same, and costs far less
+static FloatSize scaleForFilter(const FilterOperations& operations, const FloatSize& filterScale)
+{
+#if PLATFORM(MUI) && CPU(LITTLE_ENDIAN) // Needs a smooth enlargement, see drawSurface()
+    float deviation = 0;
+    for (auto& operation : operations) {
+        RefPtr blur = dynamicDowncast<BlurFilterOperation>(operation);
+        if (!blur)
+            return filterScale;
+        deviation = std::max(deviation, floatValueForLength(blur->stdDeviation(), 0));
+    }
+
+    float scale = 1;
+    while (scale > 0.125 && deviation * scale >= 8)
+        scale /= 2;
+    return filterScale * scale;
+#else
+    UNUSED_PARAM(operations);
+    return filterScale;
+#endif
+}
+
+bool RenderLayerFilters::canReuseLastResult(RenderElement& renderer, const LayoutRect& filterBoxRect, const LayoutRect& dirtyRect) const
+{
+    if (!m_hasLastResult || m_filterBoxRect != filterBoxRect || m_generation != renderer.view().filterResultsGeneration())
+        return false;
+
+    auto expandedDirtyRect = dirtyRect;
+    auto outsets = calculateOutsets(renderer, intersection(filterBoxRect, dirtyRect));
+    expandedDirtyRect.expand(LayoutBoxExtent { outsets.bottom(), outsets.left(), outsets.top(), outsets.right() });
+    return m_targetBoundingBox.contains(intersection(filterBoxRect, expandedDirtyRect));
+}
+
+void RenderLayerFilters::applyLastResult(GraphicsContext& destinationContext)
+{
+    ASSERT(m_hasLastResult && m_targetSwitcher);
+    m_targetSwitcher->endDrawSourceImage(destinationContext, DestinationColorSpace::SRGB());
+}
+
 GraphicsContext* RenderLayerFilters::beginFilterEffect(RenderElement& renderer, GraphicsContext& context, const LayoutRect& filterBoxRect, const LayoutRect& dirtyRect, const LayoutRect& layerRepaintRect, const LayoutRect& clipRect)
 {
+    forgetLastResult();
+    m_filterBoxRect = filterBoxRect;
+
     auto expandedDirtyRect = dirtyRect;
     auto targetBoundingBox = intersection(filterBoxRect, dirtyRect);
 
@@ -162,7 +205,7 @@ GraphicsContext* RenderLayerFilters::beginFilterEffect(RenderElement& renderer, 
     if (!m_filter || m_targetBoundingBox != targetBoundingBox) {
         m_targetBoundingBox = targetBoundingBox;
         // FIXME: This rebuilds the entire effects chain even if the filter style didn't change.
-        m_filter = CSSFilter::create(renderer, renderer.style().filter(), m_preferredFilterRenderingModes, m_filterScale, m_targetBoundingBox, context);
+        m_filter = CSSFilter::create(renderer, renderer.style().filter(), m_preferredFilterRenderingModes, scaleForFilter(renderer.style().filter(), m_filterScale), m_targetBoundingBox, context);
     }
 
     if (!m_filter)
@@ -207,7 +250,7 @@ GraphicsContext* RenderLayerFilters::beginFilterEffect(RenderElement& renderer, 
             sourceImageRect = renderer.strokeBoundingBox();
         else
             sourceImageRect = m_targetBoundingBox;
-        m_targetSwitcher = GraphicsContextSwitcher::create(context, sourceImageRect, DestinationColorSpace::SRGB(), { &filter });
+        m_targetSwitcher = GraphicsContextSwitcher::create(context, sourceImageRect, DestinationColorSpace::SRGB(), { &filter }, &m_results);
     }
 
     if (!m_targetSwitcher)
@@ -224,6 +267,10 @@ void RenderLayerFilters::applyFilterEffect(GraphicsContext& destinationContext)
 
     ASSERT(m_targetSwitcher);
     m_targetSwitcher->endClipAndDrawSourceImage(destinationContext, DestinationColorSpace::SRGB());
+
+    m_hasLastResult = m_canKeepResult && hasSourceImage() && hasFilterThatMovesPixels();
+    if (!m_hasLastResult)
+        m_results.clear();
 
     LOG_WITH_STREAM(Filters, stream << "RenderLayerFilters " << this << " applyFilterEffect done\n");
 }

@@ -57,6 +57,8 @@
 #include "WebPreferences.h"
 #include <WebCore/WindowFeatures.h>
 #include <WebCore/FrameLoader.h>
+#include <WebCore/Document.h>
+#include <WebCore/FullscreenManager.h>
 #include <WebCore/MemoryCache.h>
 #include <WebCore/GCController.h>
 #include "MemoryProbeMUI.h" // memory diagnostics (OWB_MEMORY_DEBUG)
@@ -173,6 +175,17 @@ struct Data
     STRPTR userscriptimage_shorthelp;
 
     ULONG fullscreen;
+    ULONG fullscreen_element;     // an element of the page has the whole screen
+    ULONG fullscreen_before;      // the window was full screen already before it
+    ULONG fullscreen_navigation;  // which bars were shown
+    ULONG fullscreen_quicklinks;
+    ULONG fullscreen_location;
+    ULONG fullscreen_status;
+    ULONG fullscreen_id;          // the window as it was: id, place and size
+    LONG  fullscreen_left;
+    LONG  fullscreen_top;
+    LONG  fullscreen_width;
+    LONG  fullscreen_height;
     ULONG panelshow;
     ULONG paneltype;
 };
@@ -1154,7 +1167,7 @@ DEFSMETHOD(OWBWindow_MenuAction)
         case MNA_FULLSCREEN:
         {
             ULONG fullscreen;
-            DoMethod((Object *)getv(obj, MUIA_Window_Menustrip), MUIM_GetUData, MNA_STATUS, MUIA_Menuitem_Checked, &fullscreen);
+            DoMethod((Object *)getv(obj, MUIA_Window_Menustrip), MUIM_GetUData, MNA_FULLSCREEN, MUIA_Menuitem_Checked, &fullscreen);
             DoMethod(obj, MM_OWBWindow_FullScreen, fullscreen ? MV_OWBWindow_FullScreen_On : MV_OWBWindow_FullScreen_Off);
             break;
         }
@@ -1661,9 +1674,39 @@ DEFSMETHOD(OWBWindow_Reload)
     return 0;
 }
 
+/* Ask the page to give the screen back; it does so a little later. FALSE if it has nothing to give back. */
+static bool leave_element_fullscreen(Object *browser)
+{
+    BalWidget *widget = browser ? (BalWidget *) getv(browser, MA_OWBBrowser_Widget) : NULL;
+    Page *page = widget && widget->webView ? widget->webView->page() : NULL;
+
+    if(page)
+    {
+        RefPtr frame = page->localMainFrame();
+
+        if(frame && frame->document() && frame->document()->fullscreenManager().fullscreenElement())
+        {
+            frame->document()->fullscreenManager().fullyExitFullscreen();
+            return true;
+        }
+    }
+
+    return false;
+}
+
 DEFTMETHOD(OWBWindow_Close)
 {
     GETDATA;
+
+    // Escape closes a MUI window. With the page on the whole screen it means going back to the page.
+    if(data->fullscreen_element)
+    {
+        if(!leave_element_fullscreen(data->active_browser))
+        {
+            DoMethod(obj, MM_OWBWindow_FullScreen, MV_OWBWindow_FullScreen_NoElement);
+        }
+        return 0;
+    }
 
     if(data->pagetitles)
     {
@@ -2343,6 +2386,13 @@ DEFSMETHOD(OWBWindow_ActivePage)
             if (old == (Object *) getv((Object *)child, MA_OWBGroup_Browser))
             {
                 return 0;
+            }
+
+            if (data->fullscreen_element)
+            {
+                // Another page is shown: the tabs come back, also when the page that had the screen is gone
+                leave_element_fullscreen(old);
+                DoMethod(app, MUIM_Application_PushMethod, obj, 2, MM_OWBWindow_FullScreen, MV_OWBWindow_FullScreen_NoElement);
             }
 
             if (old)
@@ -3518,6 +3568,41 @@ DEFSMETHOD(OWBWindow_FullScreen)
 
     ULONG gofullscreen;
 
+    if(msg->fullscreen == MV_OWBWindow_FullScreen_Element)
+    {
+        if(data->fullscreen_element) return 0;
+
+        data->fullscreen_element = TRUE;
+        data->fullscreen_before  = data->fullscreen;
+
+        set(data->pagetitles, MUIA_ShowMe, FALSE);
+
+        if(data->fullscreen)
+            set(data->maingroup, MUIA_InnerTop, 0);
+        else
+            DoMethod(obj, MM_OWBWindow_FullScreen, MV_OWBWindow_FullScreen_On);
+
+        // The keys go to the page
+        set(data->active_browser, MA_OWBBrowser_Active, TRUE);
+        return 0;
+    }
+
+    if(msg->fullscreen == MV_OWBWindow_FullScreen_NoElement)
+    {
+        if(!data->fullscreen_element) return 0;
+
+        data->fullscreen_element = FALSE;
+
+        set(data->pagetitles, MUIA_ShowMe, TRUE);
+
+        if(data->fullscreen_before)
+        {
+            set(data->maingroup, MUIA_InnerTop, 4);
+            return 0;
+        }
+        return DoMethod(obj, MM_OWBWindow_FullScreen, MV_OWBWindow_FullScreen_Off);
+    }
+
     if(msg->fullscreen == MV_OWBWindow_FullScreen_Toggle)
     {
         if(data->fullscreen == FALSE)
@@ -3529,6 +3614,9 @@ DEFSMETHOD(OWBWindow_FullScreen)
     {
         gofullscreen = msg->fullscreen;
     }
+
+    // The state of the window is saved on the way in: twice, and the first one is lost
+    if(!gofullscreen == !data->fullscreen) return 0;
 
     if(gofullscreen)
     {
@@ -3545,6 +3633,11 @@ DEFSMETHOD(OWBWindow_FullScreen)
         data->maingroup_innertop    = getv(data->maingroup, MUIA_InnerTop);
         data->maingroup_innerbottom = getv(data->maingroup, MUIA_InnerBottom);
 
+        data->fullscreen_navigation = getv(data->navigationgroup, MUIA_ShowMe);
+        data->fullscreen_quicklinks = getv(data->fastlinkparentgroup, MUIA_ShowMe);
+        data->fullscreen_location   = getv(data->urlgroup, MUIA_ShowMe);
+        data->fullscreen_status     = getv(data->statusgroup, MUIA_ShowMe);
+
         // Save panel state
         data->panelshow = getv(obj, MA_OWBWindow_ShowHistoryPanel) || getv(obj, MA_OWBWindow_ShowBookmarkPanel);
         if(getv(obj, MA_OWBWindow_ShowHistoryPanel))
@@ -3560,6 +3653,12 @@ DEFSMETHOD(OWBWindow_FullScreen)
             data->paneltype = 0;
         }
 
+        data->fullscreen_id     = getv(obj, MUIA_Window_ID);
+        data->fullscreen_left   = getv(obj, MUIA_Window_LeftEdge);
+        data->fullscreen_top    = getv(obj, MUIA_Window_TopEdge);
+        data->fullscreen_width  = getv(obj, MUIA_Window_Width);
+        data->fullscreen_height = getv(obj, MUIA_Window_Height);
+
         set(obj, MUIA_Window_Open, FALSE);
 
         set(obj, MUIA_Window_Title, NULL);
@@ -3568,12 +3667,15 @@ DEFSMETHOD(OWBWindow_FullScreen)
         set(obj, MUIA_Window_DragBar, FALSE);
         set(obj, MUIA_Window_CloseGadget, FALSE);
         set(obj, MUIA_Window_DepthGadget, FALSE);
+        set(obj, MUIA_Window_SizeGadget, FALSE);
+        set(obj, MUIA_Window_LeftEdge, 0);
+        set(obj, MUIA_Window_TopEdge, 0);
         set(obj, MUIA_Window_Width, MUIV_Window_Width_Visible(100));
         set(obj, MUIA_Window_Height, MUIV_Window_Height_Visible(100));
 
         set(data->maingroup, MUIA_InnerLeft,   0);
         set(data->maingroup, MUIA_InnerRight,  0);
-        set(data->maingroup, MUIA_InnerTop,    4); // Keep a small space to access pulldownmenu
+        set(data->maingroup, MUIA_InnerTop,    data->fullscreen_element ? 0 : 4); // Keep a small space to access pulldownmenu
         set(data->maingroup, MUIA_InnerBottom, 0);
 
         set(obj, MUIA_Window_Open, TRUE);
@@ -3610,13 +3712,15 @@ DEFSMETHOD(OWBWindow_FullScreen)
         set(obj, MUIA_Window_Open, FALSE);
 
         set(obj, MUIA_Window_Title, data->windowtitle);
-        set(obj, MUIA_Window_ID, MAKE_ID('O','W','B', 'W')); // hmhm, update that if we change the id someday
         set(obj, MUIA_Window_Borderless, FALSE);
         set(obj, MUIA_Window_DragBar, TRUE);
         set(obj, MUIA_Window_CloseGadget, TRUE);
         set(obj, MUIA_Window_DepthGadget, TRUE);
-        set(obj, MUIA_Window_Width, MUIV_Window_Width_Default);
-        set(obj, MUIA_Window_Height, MUIV_Window_Height_Default);
+        set(obj, MUIA_Window_SizeGadget, TRUE);
+        set(obj, MUIA_Window_LeftEdge, data->fullscreen_left);
+        set(obj, MUIA_Window_TopEdge, data->fullscreen_top);
+        set(obj, MUIA_Window_Width, data->fullscreen_width);
+        set(obj, MUIA_Window_Height, data->fullscreen_height);
 
         set(data->maingroup, MUIA_InnerLeft,   data->maingroup_innerleft);
         set(data->maingroup, MUIA_InnerRight,  data->maingroup_innerright);
@@ -3625,12 +3729,15 @@ DEFSMETHOD(OWBWindow_FullScreen)
 
         set(obj, MUIA_Window_Open, TRUE);
 
+        // With the id the window would open where it was saved, not where it was
+        set(obj, MUIA_Window_ID, data->fullscreen_id);
+
         // Only do this after window is opened
         DoMethod(data->maingroup, MUIM_Group_InitChange);
-        set(obj, MA_OWBWindow_ShowAddressBarGroup, TRUE);
-        set(obj, MA_OWBWindow_ShowQuickLinkGroup, TRUE);
-        set(obj, MA_OWBWindow_ShowNavigationGroup, TRUE);
-        set(obj, MA_OWBWindow_ShowStatusGroup, TRUE);
+        set(obj, MA_OWBWindow_ShowAddressBarGroup, data->fullscreen_location);
+        set(obj, MA_OWBWindow_ShowQuickLinkGroup, data->fullscreen_quicklinks);
+        set(obj, MA_OWBWindow_ShowNavigationGroup, data->fullscreen_navigation);
+        set(obj, MA_OWBWindow_ShowStatusGroup, data->fullscreen_status);
 
         if(data->paneltype == 1)
         {

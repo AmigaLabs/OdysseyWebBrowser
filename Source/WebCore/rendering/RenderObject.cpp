@@ -993,8 +993,21 @@ void RenderObject::propagateRepaintToParentWithOutlineAutoIfNeeded(const RenderL
     ASSERT_NOT_REACHED();
 }
 
+void RenderObject::forgetFilterResults() const
+{
+    if (!view().hasKeptFilterResults())
+        return;
+    if (isRenderView())
+        view().forgetAllFilterResults();
+    else if (CheckedPtr layer = enclosingLayer())
+        layer->forgetFilterResults();
+}
+
 void RenderObject::repaintUsingContainer(SingleThreadWeakPtr<const RenderLayerModelObject>&& repaintContainer, const LayoutRect& r, bool shouldClipToLayer) const
 {
+    // Also with an empty rect: what is clipped out now may be shown later
+    forgetFilterResults();
+
     if (r.isEmpty())
         return;
 
@@ -1048,6 +1061,9 @@ static inline bool fullRepaintIsScheduled(const RenderObject& renderer)
 
 void RenderObject::issueRepaint(std::optional<LayoutRect> partialRepaintRect, ClipRepaintToLayer clipRepaintToLayer, ForceRepaint forceRepaint, std::optional<LayoutBoxExtent> additionalRepaintOutsets) const
 {
+    // Also if an ancestor is going to be repainted instead: it may be outside of the filter
+    forgetFilterResults();
+
     auto repaintContainer = containerForRepaint();
     if (!repaintContainer.renderer)
         repaintContainer = { fullRepaintIsScheduled(*this), &view() };

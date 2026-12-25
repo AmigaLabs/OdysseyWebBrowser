@@ -43,6 +43,7 @@
 #include <WebCore/Frame.h>
 #include <WebCore/LocalFrame.h>
 #include <WebCore/FrameLoader.h>
+#include <WebCore/FullscreenManager.h>
 #include <WebCore/FrameLoadRequest.h>
 #include <WebCore/LocalFrameView.h>
 #include <WebCore/GraphicsContext.h>
@@ -262,6 +263,14 @@ void MorphOSWebFrameDelegate::didStartProvisionalLoad(WebFrame* webFrame)
 
     if (webView->mainFrame() != webFrame)
         return;
+
+#if ENABLE(FULLSCREEN_API)
+    // The window must not stay without its bars when the page that asked for it goes
+    if (auto* page = webView->page()) {
+        if (RefPtr frame = page->localMainFrame(); frame && frame->document())
+            frame->document()->fullscreenManager().fullyExitFullscreen();
+    }
+#endif
 
     BalWidget* widget = webView->viewWindow();
 

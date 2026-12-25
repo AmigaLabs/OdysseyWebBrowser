@@ -2680,7 +2680,7 @@ void WebView::notifyPreferencesChanged(WebPreferences* preferences)
     settings->setSpatialNavigationEnabled(preferences->spatialNavigationEnabled());
 
 #if ENABLE(FULLSCREEN_API)
-    settings->setFullScreenEnabled(false);
+    settings->setFullScreenEnabled(true);
 #endif
 
     updateSharedSettingsFromPreferencesIfNeeded(preferences);
@@ -3116,23 +3116,23 @@ void WebView::exitFullscreen()
 }
 
 #if ENABLE(FULLSCREEN_API)
-void WebView::enterFullScreenForElement(WebCore::Element* element)
+void WebView::enterFullScreenForElement(WebCore::Element*)
 {
     BalWidget *widget = m_viewWindow;
 
-    if(widget)
+    if(widget && widget->window)
     {
-        DoMethod(widget->browser, MM_OWBBrowser_VideoEnterFullPage, element, TRUE);
+        DoMethod(widget->window, MM_OWBWindow_FullScreen, MV_OWBWindow_FullScreen_Element);
     }
 }
 
-void WebView::exitFullScreenForElement(WebCore::Element* element)
+void WebView::exitFullScreenForElement(WebCore::Element*)
 {
     BalWidget *widget = m_viewWindow;
 
-    if(widget)
+    if(widget && widget->window)
     {
-        DoMethod(widget->browser, MM_OWBBrowser_VideoEnterFullPage, NULL, FALSE);
+        DoMethod(widget->window, MM_OWBWindow_FullScreen, MV_OWBWindow_FullScreen_NoElement);
     }
 }
 #endif

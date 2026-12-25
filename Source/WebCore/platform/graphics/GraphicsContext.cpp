@@ -423,7 +423,11 @@ void GraphicsContext::drawFilteredImageBuffer(ImageBuffer* sourceImage, const Fl
         return;
 
     scale({ 1 / filter.filterScale().width(), 1 / filter.filterScale().height() });
-    drawImageBuffer(*imageBuffer, result->absoluteImageRect());
+    if (filter.filterScale().width() < 1) {
+        InterpolationQualityMaintainer smooth(*this, InterpolationQuality::Low);
+        drawImageBuffer(*imageBuffer, FloatRect(result->absoluteImageRect()), { InterpolationQuality::Low });
+    } else
+        drawImageBuffer(*imageBuffer, result->absoluteImageRect());
     scale(filter.filterScale());
 }
 

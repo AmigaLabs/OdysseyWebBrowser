@@ -47,6 +47,11 @@ public:
     FilterImage* effectResult(FilterEffect&) const;
     void setEffectResult(FilterEffect&, const FilterImageVector& inputs, Ref<FilterImage>&& result);
     void clearEffectResult(FilterEffect&);
+    void clear()
+    {
+        m_results.clear();
+        m_resultReferences.clear();
+    }
 
 private:
     size_t memoryCost() const;

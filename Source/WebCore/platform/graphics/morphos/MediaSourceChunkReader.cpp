@@ -69,6 +69,12 @@ void MediaSourceChunkReaderDataProvider::terminate()
     m_event.signal();
 }
 
+void MediaSourceChunkReaderDataProvider::restart()
+{
+    auto lock = Locker(m_lock);
+    m_endOfStream = false;
+}
+
 int MediaSourceChunkReaderDataProvider::pull(uint8_t *buf, int size)
 {
     DPROVIDER(dprintf("[MSDP][%p]%s: %ld\n", this, __func__, size));
@@ -81,6 +87,11 @@ int MediaSourceChunkReaderDataProvider::pull(uint8_t *buf, int size)
         do
         {
             auto lock = Locker(m_lock);
+
+            // The demuxers ask again after an end of file (Matroska looks for the next element):
+            // what follows is for the next reader, not for them.
+            if (m_endOfStream)
+                return AVERROR_EOF;
 
             if (m_queue.size() == 0) {
                 DPROVIDER(dprintf("[MSDP][%p]%s: empty queue\n", this, __func__));
@@ -127,8 +138,9 @@ int MediaSourceChunkReaderDataProvider::pull(uint8_t *buf, int size)
                     DPROVIDER(dprintf("[MSDP][%p]%s: chunk EOF due to reinitialization\n", this, __func__));
                     m_queue.remove(0);
                     m_bufferPosition = 0;
-                    m_onDataUnderrun(); // wake up the client
-                    return AVERROR_EOF;
+                    m_endOfStream = true;
+                    // The client is woken up when the reader has given all it still holds
+                    return readTotal ? readTotal : AVERROR_EOF;
                 }
             
             }
@@ -372,7 +384,10 @@ Ref<MediaSourceChunkReader::DecodePromise> MediaSourceChunkReader::decodeAsync(R
                     m_dataProvider.push(WTFMove(buffer), MediaSourceChunkReaderDataProvider::ChunkType::ReInitialization);
                     decodeAllMediaSamples(); // pull all the pending data until previous acinerella gets an EOF
                     DSAMPLES(dprintf("%s: decoded until the end of previous package\n", __PRETTY_FUNCTION__));
-                    m_acinerella = nullptr;
+                    {
+                        auto lock = Locker(m_lock);
+                        m_acinerella = nullptr;
+                    }
                     DSAMPLES(dprintf("%s: killed old acinerella\n", __PRETTY_FUNCTION__));
                     return MediaSourceChunkReader::DecodePromise::createAndResolve(DecodeResult::Reinitialize);
                 }
@@ -443,6 +458,7 @@ bool MediaSourceChunkReader::initialize()
 	DINIT(dprintf("[MS]%s\n", __func__));
 	EP_SCOPE(initialize);
 
+	m_dataProvider.restart();
 	m_acinerella = Acinerella::AcinerellaPointer::create();
 
 	if (m_acinerella)
@@ -587,6 +603,9 @@ bool MediaSourceChunkReader::decodeAllMediaSamples()
             }
             else
             {
+                // The end of the stream (or an error): nobody else would wake up the client
+                m_underrunSignalled.store(true);
+                m_underrunEvent.signal();
                 break;
             }
         }

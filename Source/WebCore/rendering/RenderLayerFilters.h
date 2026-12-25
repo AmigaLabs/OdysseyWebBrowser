@@ -33,6 +33,7 @@
 #include "CachedResourceHandle.h"
 #include "CachedSVGDocumentClient.h"
 #include "FilterRenderingMode.h"
+#include "FilterResults.h"
 #include "RenderLayer.h"
 #include <wtf/TZoneMalloc.h>
 
@@ -53,7 +54,11 @@ public:
     void expandDirtySourceRect(const LayoutRect& rect) { m_dirtySourceRect.unite(rect); }
 
     CSSFilter* filter() const { return m_filter.get(); }
-    void clearFilter() { m_filter = nullptr; }
+    void clearFilter()
+    {
+        m_filter = nullptr;
+        forgetLastResult();
+    }
     
     bool hasFilterThatMovesPixels() const;
     bool hasFilterThatShouldBeRestrictedBySecurityOrigin() const;
@@ -62,8 +67,18 @@ public:
     void updateReferenceFilterClients(const FilterOperations&);
     void removeReferenceFilterClients();
 
-    void setPreferredFilterRenderingModes(OptionSet<FilterRenderingMode> preferredFilterRenderingModes) { m_preferredFilterRenderingModes = preferredFilterRenderingModes; }
-    void setFilterScale(const FloatSize& filterScale) { m_filterScale = filterScale; }
+    void setPreferredFilterRenderingModes(OptionSet<FilterRenderingMode> preferredFilterRenderingModes)
+    {
+        if (m_preferredFilterRenderingModes != preferredFilterRenderingModes)
+            forgetLastResult();
+        m_preferredFilterRenderingModes = preferredFilterRenderingModes;
+    }
+    void setFilterScale(const FloatSize& filterScale)
+    {
+        if (m_filterScale != filterScale)
+            forgetLastResult();
+        m_filterScale = filterScale;
+    }
 
     static bool isIdentity(RenderElement&);
     static IntOutsets calculateOutsets(RenderElement&, const FloatRect& targetBoundingBox);
@@ -74,9 +89,29 @@ public:
     GraphicsContext* beginFilterEffect(RenderElement&, GraphicsContext&, const LayoutRect& filterBoxRect, const LayoutRect& dirtyRect, const LayoutRect& layerRepaintRect, const LayoutRect& clipRect);
     void applyFilterEffect(GraphicsContext& destinationContext);
 
+    // Without compositing, whatever is repainted over (or under) a filtered layer paints the layer too.
+    // As long as nothing changed inside the layer, the filter has nothing to compute again.
+    bool canReuseLastResult(RenderElement&, const LayoutRect& filterBoxRect, const LayoutRect& dirtyRect) const;
+    void applyLastResult(GraphicsContext& destinationContext);
+    void contentsChanged()
+    {
+        m_canKeepResult = false; // It may come while the layer is being painted
+        forgetLastResult();
+    }
+    void setCanKeepResult(bool canKeepResult, unsigned generation)
+    {
+        m_canKeepResult = canKeepResult;
+        m_generation = generation;
+    }
+
 private:
     void notifyFinished(CachedResource&, const NetworkLoadMetrics&, LoadWillContinueInAnotherProcess) final;
     void resetDirtySourceRect() { m_dirtySourceRect = LayoutRect(); }
+    void forgetLastResult()
+    {
+        m_hasLastResult = false;
+        m_results.clear();
+    }
 
     RenderLayer& m_layer;
     Vector<RefPtr<Element>> m_internalSVGReferences;
@@ -89,6 +124,12 @@ private:
     OptionSet<FilterRenderingMode> m_preferredFilterRenderingModes { FilterRenderingMode::Software };
     FloatSize m_filterScale { 1, 1 };
     FloatRect m_filterRegion;
+
+    LayoutRect m_filterBoxRect;
+    unsigned m_generation { 0 };
+    bool m_canKeepResult { false };
+    bool m_hasLastResult { false };
+    FilterResults m_results; // Used by m_targetSwitcher
 
     RefPtr<CSSFilter> m_filter;
     std::unique_ptr<GraphicsContextSwitcher> m_targetSwitcher;

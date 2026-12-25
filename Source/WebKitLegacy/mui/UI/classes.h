@@ -1799,6 +1799,8 @@ struct MP_Plugin_Message {
 #define MV_OWBWindow_FullScreen_Off      0
 #define MV_OWBWindow_FullScreen_On       1
 #define MV_OWBWindow_FullScreen_Toggle   2
+#define MV_OWBWindow_FullScreen_Element  3 /* an element of the page takes the whole screen, without the tabs */
+#define MV_OWBWindow_FullScreen_NoElement 4 /* and back to how the window was before */
 
 /* Window types */
 #define MV_OWB_Window_Browser         0

@@ -434,6 +434,10 @@ void FullscreenManager::exitFullscreen(CompletionHandler<void(ExceptionOr<void>)
         if (!exitedFullscreenElement) {
             INFO_LOG(identifier, "task - No fullscreen element.");
             m_pendingExitFullscreen = false;
+#if PLATFORM(MUI)
+            // The element was taken out of the page: the window must get its bars back all the same.
+            page->chrome().client().exitFullScreenForElement(nullptr, [] { });
+#endif
             return completionHandler({ });
         }
 

@@ -196,6 +196,7 @@ size_t AcinerellaAudioRequest::dataToPlayAfterResuming()
 
 void AcinerellaAudioRequest::onDone()
 {
+    m_refusedDuration = m_request->ahir_Std.io_Error ? double(m_bufferUsed) / double(m_frequency * m_channels * 2) : 0.0;
     m_pending = false;
     m_continuation = sizeof(m_buffer);
     m_bufferUsed = 0;
@@ -587,6 +588,15 @@ void AcinerellaAudioDecoder::ahiThreadEntryPoint()
             // both requests may have come back for one signal
             while (auto requestComplete = AcinerellaAudioRequest::poll(requestA, requestB))
             {
+                // Without sound the requests come back at once: the position is the clock of the
+                // whole player, so it still has to take the time the samples would have sounded.
+                for (double left = requestComplete->refusedDuration(); left > 0.0 && playing; left -= 0.02)
+                {
+                    if (m_ahiThreadShuttingDown || m_ahiThreadTransitionPaused.load())
+                        break;
+                    WTF::sleep(Seconds(std::min(left, 0.02)));
+                }
+
                 if (requestComplete->isEOF())
                 {
                     DTHREAD(dprintf("[AD]%s: ended!\n", __func__));

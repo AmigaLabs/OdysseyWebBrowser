@@ -104,6 +104,7 @@
 #include "RenderHTMLCanvas.h"
 #include "RenderImage.h"
 #include "RenderInline.h"
+#include "RenderDescendantIterator.h"
 #include "RenderIterator.h"
 #include "RenderLayerBacking.h"
 #include "RenderLayerCompositor.h"
@@ -131,6 +132,7 @@
 #include "RenderTreeAsText.h"
 #include "RenderTreeMutationDisallowedScope.h"
 #include "RenderView.h"
+#include "RenderWidget.h"
 #include "SVGClipPathElement.h"
 #include "SVGNames.h"
 #include "ScaleTransformOperation.h"
@@ -3510,6 +3512,9 @@ GraphicsContext* RenderLayer::setupFilters(GraphicsContext& destinationContext, 
     if (!paintingFilters)
         return nullptr;
 
+    // Before the painting: it may already ask for a repaint
+    renderer().view().setHasKeptFilterResults();
+
     LayoutRect filterRepaintRect = paintingFilters->dirtySourceRect();
     filterRepaintRect.move(offsetFromRoot);
 
@@ -3518,6 +3523,8 @@ GraphicsContext* RenderLayer::setupFilters(GraphicsContext& destinationContext, 
     GraphicsContext* filterContext = paintingFilters->beginFilterEffect(renderer(), destinationContext, enclosingIntRect(rootRelativeBounds), enclosingIntRect(paintingInfo.paintDirtyRect), enclosingIntRect(filterRepaintRect), backgroundRect.rect());
     if (!filterContext)
         return nullptr;
+
+    paintingFilters->setCanKeepResult(canKeepFilterResult(paintingInfo), renderer().view().filterResultsGeneration());
 
     paintingInfo.paintDirtyRect = paintingFilters->repaintRect();
 
@@ -3531,7 +3538,34 @@ GraphicsContext* RenderLayer::setupFilters(GraphicsContext& destinationContext, 
     return filterContext;
 }
 
-void RenderLayer::applyFilters(GraphicsContext& originalContext, const LayerPaintingInfo& paintingInfo, OptionSet<PaintBehavior> behavior, const ClipRect& backgroundRect)
+void RenderLayer::forgetFilterResults()
+{
+    for (auto* layer = this; layer; layer = layer->parent()) {
+        if (layer->m_filters)
+            layer->m_filters->contentsChanged();
+    }
+}
+
+bool RenderLayer::canKeepFilterResult(const LayerPaintingInfo& paintingInfo) const
+{
+    if (!requiresFullLayerImageForFilters() || paintingInfo.subtreePaintRoot || paintingInfo.regionContext || renderer().style().filter().hasReferenceFilter())
+        return false;
+
+    // Only what is painted on the screen
+    constexpr OptionSet<PaintBehavior> harmlessFlags = { PaintBehavior::FlattenCompositingLayers, PaintBehavior::ForceSynchronousImageDecode,
+        PaintBehavior::DefaultAsynchronousImageDecode, PaintBehavior::DontShowVisitedLinks, PaintBehavior::SkipRootBackground };
+    if (!(paintingInfo.paintBehavior - harmlessFlags).isEmpty())
+        return false;
+
+    // A frame may repaint itself without telling the layer that contains it
+    if (is<RenderWidget>(renderer()))
+        return false;
+    for ([[maybe_unused]] auto& widget : descendantsOfType<RenderWidget>(renderer()))
+        return false;
+    return true;
+}
+
+void RenderLayer::applyFilters(GraphicsContext& originalContext, const LayerPaintingInfo& paintingInfo, OptionSet<PaintBehavior> behavior, const ClipRect& backgroundRect, bool reuseLastResult)
 {
     GraphicsContextStateSaver stateSaver(originalContext, false);
     bool needsClipping = m_filters->hasSourceImage();
@@ -3542,7 +3576,10 @@ void RenderLayer::applyFilters(GraphicsContext& originalContext, const LayerPain
         clipToRect(originalContext, stateSaver, regionContextStateSaver, paintingInfo, behavior, backgroundRect);
     }
 
-    m_filters->applyFilterEffect(originalContext);
+    if (reuseLastResult)
+        m_filters->applyLastResult(originalContext);
+    else
+        m_filters->applyFilterEffect(originalContext);
 }
 
 void RenderLayer::paintLayerContents(GraphicsContext& context, const LayerPaintingInfo& paintingInfo, OptionSet<PaintLayerFlag> paintFlags)
@@ -3692,10 +3729,11 @@ void RenderLayer::paintLayerContents(GraphicsContext& context, const LayerPainti
         return paintBehavior;
     }();
 
-    { // Scope for filter-related state changes.
-        ClipRect backgroundRect;
+    ClipRect backgroundRect;
+    bool reuseFilterResult = false;
 
-        if (filtersForPainting(context, paintFlags)) {
+    if (auto* paintingFilters = filtersForPainting(context, paintFlags)) {
+        {
             // When we called collectFragments() last time, paintDirtyRect was reset to represent the filter bounds.
             // Now we need to compute the backgroundRect uncontaminated by filters, in order to clip the filtered result.
             // Note that we also use paintingInfo here, not localPaintingInfo which filters also contaminated.
@@ -3709,6 +3747,21 @@ void RenderLayer::paintLayerContents(GraphicsContext& context, const LayerPainti
             backgroundRect = layerFragments.isEmpty() ? ClipRect() : layerFragments[0].backgroundRect;
         }
 
+        reuseFilterResult = shouldPaintContent && isPaintingCompositedForeground && isPaintingCompositedBackground && canKeepFilterResult(paintingInfo)
+            && !applySVGClippingMask && !shouldPaintMask(paintingInfo.paintBehavior, localPaintFlags) && !(localPaintFlags & PaintLayerFlag::PaintingChildClippingMaskPhase)
+            && !(paintFlags & PaintLayerFlag::PaintingCompositingClipPathPhase)
+            && paintingFilters->canReuseLastResult(renderer(), enclosingIntRect(calculateLayerBounds(paintingInfo.rootLayer, columnAwareOffsetFromRoot, { })), enclosingIntRect(paintingInfo.paintDirtyRect));
+
+        if (reuseFilterResult) {
+            if (haveTransparency)
+                beginTransparencyLayers(context, paintingInfo, paintingInfo.paintDirtyRect);
+            if (paintingInfo.overlapTestRequests)
+                performOverlapTests(*paintingInfo.overlapTestRequests, paintingInfo.rootLayer, this);
+            applyFilters(context, paintingInfo, paintBehavior, backgroundRect, true);
+        }
+    }
+
+    if (!reuseFilterResult) { // Scope for filter-related state changes.
         LayerPaintingInfo localPaintingInfo(paintingInfo);
         GraphicsContext* filterContext = setupFilters(context, localPaintingInfo, paintFlags, columnAwareOffsetFromRoot, backgroundRect);
         if (filterContext && haveTransparency) {

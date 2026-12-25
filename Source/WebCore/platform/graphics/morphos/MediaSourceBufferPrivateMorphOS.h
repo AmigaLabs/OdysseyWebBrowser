@@ -81,6 +81,7 @@ private:
     Ref<MediaPromise> appendInternal(Ref<SharedBuffer>&&) override;
     void abort() override;
     void resetParserStateInternal() override;
+    bool canSwitchToType(const ContentType&) override;
     void removedFromMediaSource() override;
 
     void flush(TrackID) override;

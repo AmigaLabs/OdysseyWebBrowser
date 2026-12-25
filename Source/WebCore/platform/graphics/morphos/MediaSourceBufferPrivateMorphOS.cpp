@@ -347,6 +347,15 @@ void MediaSourceBufferPrivateMorphOS::terminate()
 	DI(dprintf("[MS]%s %p done\n", __func__, this));
 }
 
+bool MediaSourceBufferPrivateMorphOS::canSwitchToType(const ContentType& contentType)
+{
+	// The next initialization segment makes new decoders, whatever the codec was
+	MediaEngineSupportParameters parameters;
+	parameters.isMediaSource = true;
+	parameters.type = contentType;
+	return MediaPlayerPrivateMorphOS::extendedSupportsType(parameters, MediaPlayer::SupportsType::MayBeSupported) != MediaPlayer::SupportsType::IsNotSupported;
+}
+
 void MediaSourceBufferPrivateMorphOS::resetParserStateInternal()
 {
 	D(dprintf("[MS]%s\n", __func__));
@@ -599,6 +608,7 @@ bool MediaSourceBufferPrivateMorphOS::initialize(InitializeMode mode)
     else
     {
 		m_mustReinitializeDecoders = true;
+		didReceiveInitializationSegment(m_reader->getInitializationSegment());
 		RefPtr<MediaSourceBufferPrivateMorphOS> me = Ref{*this};
 		mediaSource->onSourceBufferInitialized(me);
     }

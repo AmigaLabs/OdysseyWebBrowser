@@ -49,12 +49,16 @@ public:
     // io thread
     int pull(uint8_t *buf, int size);
 
+    // After the end of a stream (the next chunk is another initialization segment), for its new reader
+    void restart();
+
 protected:
     struct Entry { RefPtr<SharedBuffer> buffer; ChunkType chunkType; };
     Vector<Entry>   m_queue;
 	BinarySemaphore m_event;
     Lock            m_lock;
     int             m_bufferPosition = 0;
+    bool            m_endOfStream = false;
     Atomic<bool>    m_terminated = false;
     Function<void(void)> m_onDataUnderrun;
 };

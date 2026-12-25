@@ -1066,6 +1066,11 @@ void drawSurface(GraphicsContextCairo& platformContext, cairo_surface_t* surface
     // in scaled images on PPC. Use nearest-neighbor for every quality (as in 2.34).
     // shortcut: no smooth scaling, upgrade when Cairo/pixman is fixed on AmigaOS.
     cairo_pattern_set_filter(pattern.get(), CAIRO_FILTER_NEAREST);
+#if CPU(LITTLE_ENDIAN)
+    // Not the case here: smooth for who asks for it (the filters computed on a smaller image)
+    if (imageInterpolationQuality == InterpolationQuality::Low)
+        cairo_pattern_set_filter(pattern.get(), CAIRO_FILTER_BILINEAR);
+#endif
 #else
     switch (imageInterpolationQuality) {
     case InterpolationQuality::DoNotInterpolate:

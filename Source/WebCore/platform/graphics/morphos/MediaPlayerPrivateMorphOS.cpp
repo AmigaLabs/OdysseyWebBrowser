@@ -903,6 +903,11 @@ void MediaPlayerPrivateMorphOS::accInitialized(MediaPlayerMorphOSInfo info)
 void MediaPlayerPrivateMorphOS::accUpdated(MediaPlayerMorphOSInfo info)
 {
     RefPtr player = m_player.get();
+
+	// A media source may go on with another quality
+	if (player && info.m_width && info.m_height && (m_width != info.m_width || m_height != info.m_height))
+		accSetVideoSize(info.m_width, info.m_height);
+
 	if (MediaPlayerMorphOSSettings::settings().m_update && player)
 	{
 		MediaPlayerMorphOSSettings::settings().m_update(player.get(), info);

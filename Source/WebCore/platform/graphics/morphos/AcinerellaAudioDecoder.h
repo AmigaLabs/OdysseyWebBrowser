@@ -31,6 +31,9 @@ public:
     
     void setVolume(double volume);
     
+    // How long the samples of a request the device refused would have sounded, 0 when it took them
+    double refusedDuration() const { return m_refusedDuration; }
+
     double timeToAnnounce() const { return m_timeToAnnounce; }
     void setTimeToAnnounce(double tta) { m_timeToAnnounce = tta; }
     
@@ -61,6 +64,7 @@ private:
     uint8_t  m_buffer[sAudioBufferSize];
     size_t   m_continuation = sizeof(m_buffer);
     double   m_timeToAnnounce = 0.0;
+    double   m_refusedDuration = 0.0;
     bool     m_pending = false;
     bool     m_paused = false;
     bool     m_isEOF = false;
