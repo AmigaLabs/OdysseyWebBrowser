@@ -132,6 +132,25 @@ void AcinerellaMuxedBuffer::flush(int decoderIndex)
 	}
 }
 
+RefPtr<AcinerellaPackage> AcinerellaMuxedBuffer::flushForRequeue(int decoderIndex)
+{
+	auto lock = Locker(m_lock);
+
+	if (!m_lastTaken[decoderIndex])
+		return nullptr;
+
+	for (auto& package : m_packages[decoderIndex])
+	{
+		if (package->isFlushPackage())
+			return nullptr;
+	}
+
+	m_queueCompleteOrError = false;
+	m_packages[decoderIndex].clear();
+	m_bytes[decoderIndex] = 0;
+	return m_lastTaken[decoderIndex];
+}
+
 void AcinerellaMuxedBuffer::terminate()
 {
 	D(dprintf("%s: \n", __PRETTY_FUNCTION__));
@@ -141,6 +160,8 @@ void AcinerellaMuxedBuffer::terminate()
 		auto lock = Locker(m_lock);
 		m_sinkFunction = nullptr;
 		m_queueCompleteOrError = true;
+		for (auto& package : m_lastTaken)
+			package = nullptr;
 	}
 
 	forValidDecoders([](AcinerellaPackageQueue&, BinarySemaphore& event) {
@@ -170,6 +191,7 @@ RefPtr<AcinerellaPackage> AcinerellaMuxedBuffer::nextPackage(AcinerellaDecoder &
 				hasPackage = m_packages[index].first();
 				m_bytes[index] -= ac_get_package_size(hasPackage->package());
 				m_packages[index].removeFirst();
+				m_lastTaken[index] = hasPackage->isFlushPackage() ? nullptr : hasPackage;
 				sizeLeft = m_packages[index].size();
 				bytes = m_bytes[index];
 				requestMore = sizeLeft < queueReadAheadSize;

@@ -243,7 +243,9 @@ void MediaSourceBufferPrivateMorphOS::seekToTime(const MediaTime&mt)
 	if (m_seeking)
 		m_seeking = false;
 
+	m_enqueuesForSeek = true;
 	SourceBufferPrivate::seekToTime(mt);
+	m_enqueuesForSeek = false;
 }
 
 bool MediaSourceBufferPrivateMorphOS::isSeeking() const
@@ -451,6 +453,16 @@ void MediaSourceBufferPrivateMorphOS::flush(TrackID trackID)
 {
 	if (trackID < Acinerella::AcinerellaMuxedBuffer::maxDecoders)
 	{
+		m_held[trackID].clear();
+		m_resumeAfter[trackID] = nullptr;
+
+		// An append that touches what is queued has everything sent again from the keyframe before the current
+		// time. The decoder is past most of it, and goes on where it is when it meets its last package there.
+		if (!m_seeking && !m_enqueuesForSeek && !!m_decoders[trackID])
+			m_resumeAfter[trackID] = m_muxer->flushForRequeue(trackID);
+		if (m_resumeAfter[trackID])
+			return;
+
 		m_muxer->flush(trackID);
 		auto acinerella = m_reader->acinerella();
 		if (!!acinerella)
@@ -459,6 +471,22 @@ void MediaSourceBufferPrivateMorphOS::flush(TrackID trackID)
 			m_muxer->push(package, trackID);
 		}
 	}
+}
+
+// All that was to be enqueued again has come: without the last package the decoder took it starts from the keyframe
+void MediaSourceBufferPrivateMorphOS::finishRequeue(int index)
+{
+	if (!m_resumeAfter[index] || m_held[index].isEmpty())
+		return;
+
+	m_resumeAfter[index] = nullptr;
+	if (!!m_decoders[index] && m_decoders[index]->isVideo())
+		m_decoders[index]->setSeekTarget(currentTime().toDouble());
+
+	RefPtr<Acinerella::AcinerellaPackage> package = Acinerella::AcinerellaPackage::create(m_held[index].first()->acinerella(), ac_flush_packet());
+	m_muxer->push(package, index);
+	for (auto& held : std::exchange(m_held[index], { }))
+		m_muxer->push(held);
 }
 
 void MediaSourceBufferPrivateMorphOS::becomeReadyForMoreSamples(int index)
@@ -533,6 +561,18 @@ void MediaSourceBufferPrivateMorphOS::enqueueSample(Ref<MediaSample>&&sample, Tr
 	if (m_seeking)
 		return;
 
+	if (m_resumeAfter[index])
+	{
+		if (package == m_resumeAfter[index])
+		{
+			m_resumeAfter[index] = nullptr;
+			m_held[index].clear();
+		}
+		else
+			m_held[index].append(package);
+		return;
+	}
+
 	m_muxer->push(package);
 	
 	if (!!m_decoders[index] && m_muxer->bytesForDecoder(index) >= m_maxBuffer[index] &&
@@ -573,12 +613,14 @@ void MediaSourceBufferPrivateMorphOS::notifyClientWhenReadyForMoreSamples(TrackI
 {
 }
 
-bool MediaSourceBufferPrivateMorphOS::canSetMinimumUpcomingPresentationTime(TrackID) const
+bool MediaSourceBufferPrivateMorphOS::canSetMinimumUpcomingPresentationTime(TrackID trackID) const
 {
 	DBR(dprintf("[MS]%s\n", __func__));
 	// WARNING: HACK
 	// SourceBuffer calls this after a batch of enqueueSample calls
 	auto *me = const_cast<MediaSourceBufferPrivateMorphOS *>(this);
+	if (trackID < Acinerella::AcinerellaMuxedBuffer::maxDecoders)
+		me->finishRequeue(trackID);
     if (m_enqueuedSamples)
     {
         me->m_enqueuedSamples = false;

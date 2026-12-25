@@ -66,6 +66,9 @@ public:
 	void push(RefPtr<AcinerellaPackage> &package, int decoderIndex);
 	void flush();
 	void flush(int decoderIndex);
+	// The same packages are about to be pushed again from an earlier keyframe on: empties the queue and returns the
+	// last package the decoder took, after which it can go on. Null when it can't: nothing taken, or a flush waits.
+	RefPtr<AcinerellaPackage> flushForRequeue(int decoderIndex);
 	void terminate();
 
 	// This is meant to be called from the decoder threads. Will block until a valid package can be returned
@@ -133,6 +136,7 @@ protected:
 
 	AcinerellaPackageQueue   m_packages[maxDecoders];
 	uint32_t                 m_bytes[maxDecoders] = { 0 };
+	RefPtr<AcinerellaPackage> m_lastTaken[maxDecoders];
 	BinarySemaphore          m_events[maxDecoders];
 	Lock                     m_lock;
 

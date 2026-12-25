@@ -253,7 +253,10 @@ static int io_read(void *opaque, uint8_t *buf, int buf_size) {
 
 	// Read more data by using the read_proc
 	if (self->read_proc != NULL) {
-		return self->read_proc(self->sender, buf, buf_size);
+		int cnt = self->read_proc(self->sender, buf, buf_size);
+
+		// The end of the file is a code of its own: FFmpeg takes 0 as "nothing yet" and reads again, for ever
+		return (cnt == 0 && buf_size > 0) ? AVERROR_EOF : cnt;
 	}
 
 	return -1;

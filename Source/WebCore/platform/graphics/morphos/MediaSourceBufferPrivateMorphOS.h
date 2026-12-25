@@ -96,6 +96,7 @@ private:
 	bool isSeekingInternal() const { return m_seeking; }
 
 	void flush();
+	void finishRequeue(int decoderIndex);
 	void becomeReadyForMoreSamples(int decoderIndex);
 
     enum class InitializeMode { First, Next };
@@ -166,6 +167,10 @@ private:
     bool                                          m_isActive = false;
 	
 	bool                                          m_seeking = false;
+	bool                                          m_enqueuesForSeek = false;
+	// Samples enqueued again while playing: held back until the last one the decoder took comes by
+	RefPtr<Acinerella::AcinerellaPackage>         m_resumeAfter[Acinerella::AcinerellaMuxedBuffer::maxDecoders];
+	Vector<RefPtr<Acinerella::AcinerellaPackage>> m_held[Acinerella::AcinerellaMuxedBuffer::maxDecoders];
 	bool                                          m_seekingWaitsForFrames = false;
 	bool                                          m_postSeekingAppendDone = false;
 	double                                        m_seekTime;
