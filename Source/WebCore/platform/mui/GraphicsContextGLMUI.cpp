@@ -20,6 +20,8 @@
 #include "VideoFrame.h"
 #endif
 
+extern "C" void angleMesaReverseRows(int);
+
 namespace WebCore {
 
 static EGLDisplay sharedDisplay()
@@ -172,6 +174,10 @@ bool GraphicsContextGLMUI::platformInitialize()
     GL_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     GL_BindTexture(GL_TEXTURE_2D, 0);
     GL_GenFramebuffers(1, &m_displayFBO);
+
+    m_canReadBGRA = supportsExtension("GL_EXT_read_format_bgra"_s);
+    if (m_canReadBGRA)
+        ensureExtensionEnabled("GL_EXT_read_format_bgra"_s);
     return true;
 }
 
@@ -211,6 +217,28 @@ void GraphicsContextGLMUI::prepareForDisplay()
         GL_BindFramebuffer(GL_READ_FRAMEBUFFER, m_state.boundReadFBO);
 }
 
+template<typename Function>
+void GraphicsContextGLMUI::readDisplayTexture(const Function& read)
+{
+    GL_BindFramebuffer(GL_FRAMEBUFFER, m_displayFBO);
+    GL_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_displayTexture, 0);
+    read();
+    GL_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+
+    GL_BindFramebuffer(GL_FRAMEBUFFER, m_state.boundDrawFBO);
+    if (m_isForWebGL2 && m_state.boundReadFBO != m_state.boundDrawFBO)
+        GL_BindFramebuffer(GL_READ_FRAMEBUFFER, m_state.boundReadFBO);
+}
+
+static void premultiplyRow(uint32_t* row, unsigned width)
+{
+    for (unsigned x = 0; x < width; x++) {
+        uint32_t p = row[x], a = p >> 24;
+        if (a != 255)
+            row[x] = a << 24 | (p >> 16 & 0xff) * a / 255 << 16 | (p >> 8 & 0xff) * a / 255 << 8 | (p & 0xff) * a / 255;
+    }
+}
+
 // GL's RGBA to Cairo's ARGB32
 static void copyRow(uint32_t* __restrict to, const uint32_t* __restrict from, unsigned width, bool premultiply)
 {
@@ -242,6 +270,27 @@ void GraphicsContextGLMUI::drawSurfaceBufferToImageBuffer(SurfaceBuffer source, 
 
     if (!makeContextCurrent())
         return;
+
+    const int stride = cairo_image_surface_get_stride(surface);
+    if (source == SurfaceBuffer::DisplayBuffer && m_canReadBGRA && stride == size.width() * 4) {
+        // The GPU turns red and blue round, and Mesa the rows: nothing is left to do here
+        cairo_surface_flush(surface);
+        auto* to = cairo_image_surface_get_data(surface);
+        readDisplayTexture([&] {
+            ScopedBufferBinding scopedPixelPackBufferReset(GL_PIXEL_PACK_BUFFER, 0, m_isForWebGL2);
+            setPackParameters(1, 0, false);
+            angleMesaReverseRows(1);
+            GL_ReadnPixelsRobustANGLE(0, 0, size.width(), size.height(), GL_BGRA_EXT, GL_UNSIGNED_BYTE, stride * size.height(), nullptr, nullptr, nullptr, to);
+            angleMesaReverseRows(0);
+        });
+        if (!contextAttributes().premultipliedAlpha) {
+            for (int y = 0; y < size.height(); y++)
+                premultiplyRow(reinterpret_cast<uint32_t*>(to + y * stride), size.width());
+        }
+        cairo_surface_mark_dirty(surface);
+        return;
+    }
+
     RefPtr pixels = source == SurfaceBuffer::DrawingBuffer ? readRenderingResults() : readCompositedResults();
     if (!pixels)
         return;
@@ -249,7 +298,6 @@ void GraphicsContextGLMUI::drawSurfaceBufferToImageBuffer(SurfaceBuffer source, 
     cairo_surface_flush(surface);
     auto* to = cairo_image_surface_get_data(surface);
     auto* from = reinterpret_cast<const uint32_t*>(pixels->bytes().data());
-    const int stride = cairo_image_surface_get_stride(surface);
     // GL's first row is the lowest one
     for (int y = 0; y < size.height(); y++)
         copyRow(reinterpret_cast<uint32_t*>(to + y * stride), from + (size.height() - 1 - y) * size.width(), size.width(), !contextAttributes().premultipliedAlpha);
@@ -258,14 +306,10 @@ void GraphicsContextGLMUI::drawSurfaceBufferToImageBuffer(SurfaceBuffer source, 
 
 RefPtr<PixelBuffer> GraphicsContextGLMUI::readCompositedResults()
 {
-    GL_BindFramebuffer(GL_FRAMEBUFFER, m_displayFBO);
-    GL_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_displayTexture, 0);
-    auto result = readPixelsForPaintResults();
-    GL_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
-
-    GL_BindFramebuffer(GL_FRAMEBUFFER, m_state.boundDrawFBO);
-    if (m_isForWebGL2 && m_state.boundReadFBO != m_state.boundDrawFBO)
-        GL_BindFramebuffer(GL_READ_FRAMEBUFFER, m_state.boundReadFBO);
+    RefPtr<PixelBuffer> result;
+    readDisplayTexture([&] {
+        result = readPixelsForPaintResults();
+    });
     return result;
 }
 

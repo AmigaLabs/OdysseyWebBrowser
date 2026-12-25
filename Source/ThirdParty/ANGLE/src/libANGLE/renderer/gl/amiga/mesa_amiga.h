@@ -17,6 +17,8 @@ void angleMesaClose(void);
 // 1 if the calling thread is the one the context is current for
 int angleMesaIsOwner(void);
 void *angleMesaGetProcAddress(const char *name);
+// glReadPixels starts with the highest row while on; ANGLE does not know, so back off right after
+void angleMesaReverseRows(int on);
 
 #ifdef __cplusplus
 }

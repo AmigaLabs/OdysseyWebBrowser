@@ -39,9 +39,11 @@ private:
 
     bool platformInitializeContext() final;
     bool platformInitialize() final;
+    template<typename Function> void readDisplayTexture(const Function&);
 
     GCGLuint m_displayTexture { 0 };
     GCGLuint m_displayFBO { 0 };
+    bool m_canReadBGRA { false };
 };
 
 } // namespace WebCore

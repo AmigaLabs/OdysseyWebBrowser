@@ -127,3 +127,11 @@ void *angleMesaGetProcAddress(const char *name)
 {
     return sMesa ? (void *)sMesa->MesaGetProcAddress(name) : NULL;
 }
+
+#define PACK_REVERSE_ROW_ORDER 0x93A4  // GL_ANGLE_pack_reverse_row_order
+
+void angleMesaReverseRows(int on)
+{
+    if (sMesa != NULL)
+        sMesa->glPixelStorei(PACK_REVERSE_ROW_ORDER, on != 0);
+}
