@@ -336,6 +336,26 @@ void DownloadClient::cannotShowURL(ResourceHandle* handle)
 
 /*********************************************************************************************/
 
+// A download asked for by its address alone, or asked for again to resume it,
+// does not pass through the frame loader, which names the browser in the other
+// requests. Some servers slow a request without a User-Agent down to 1 KB/s.
+static ResourceRequest* createDownloadRequest(const URL& url, const ResourceRequest* original = nullptr)
+{
+    auto* request = new ResourceRequest(url);
+    String userAgent = original ? original->httpUserAgent() : String();
+
+    if (userAgent.isEmpty()) {
+        const char* environment = getenv("OWB_USER_AGENT");
+        userAgent = String::fromUTF8(environment ? environment : (char *) getv(app, MA_OWBApp_UserAgent));
+    }
+    if (!userAgent.isEmpty())
+        request->setHTTPUserAgent(userAgent);
+    if (original && !original->httpReferrer().isEmpty())
+        request->setHTTPReferrer(original->httpReferrer());
+
+    return request;
+}
+
 WebDownload::WebDownload()
 {
     m_request = 0;
@@ -354,7 +374,7 @@ void WebDownload::init(ResourceHandle* handle, const ResourceRequest* request, c
     m_request = WebMutableURLRequest::createInstance(*request);
     m_response = WebURLResponse::createInstance(*response);
     m_priv->resourceHandle = handle;
-    m_priv->resourceRequest = new ResourceRequest(request->url());
+    m_priv->resourceRequest = createDownloadRequest(request->url(), request);
     m_priv->requestUri = String(request->url().string());
 
     if(handle->getInternal()->m_context.get())
@@ -365,7 +385,7 @@ void WebDownload::init(const URL& url, TransferSharedPtr<WebDownloadDelegate> de
 {
     m_delegate = delegate;
 
-    m_priv->resourceRequest = new ResourceRequest(url);
+    m_priv->resourceRequest = createDownloadRequest(url);
     m_request = WebMutableURLRequest::createInstance(*m_priv->resourceRequest);
 
     m_priv->downloadClient = new DownloadClient(this);
@@ -382,7 +402,7 @@ void WebDownload::init(const URL& url, const String& originURL, TransferSharedPt
 {
     m_delegate = delegate;
 
-    m_priv->resourceRequest = new ResourceRequest(url);
+    m_priv->resourceRequest = createDownloadRequest(url);
     m_request = WebMutableURLRequest::createInstance(*m_priv->resourceRequest);
 
     m_priv->downloadClient = new DownloadClient(this);

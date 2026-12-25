@@ -67,7 +67,8 @@
 #elif OS(AMIGAOS)
 #define OSHEADER "PowerPC AmigaOS"
 #endif
-static const char verfmt[] = "Mozilla/5.0 (" OSHEADER "; Odyssey Web Browser; rv:" VERSION ") AppleWebKit/" WEBKITVER " (KHTML, like Gecko) OWB/" VERSION " Safari/" WEBKITVER;
+// No "rv:": only Gecko has it, and servers slow a WebKit that says it down to 1 KB/s as a false name.
+static const char verfmt[] = "Mozilla/5.0 (" OSHEADER "; Odyssey Web Browser) AppleWebKit/" WEBKITVER " (KHTML, like Gecko) OWB/" VERSION " Safari/" WEBKITVER;
 static char odysseyuseragent[sizeof(verfmt) + 2 * (10 - 2)];
 STATIC CONST_STRPTR useragents_labels2[UA_MAX_INMENU + 1];
 STATIC CONST_STRPTR useragents_strings2[UA_MAX_INMENU + 1];
