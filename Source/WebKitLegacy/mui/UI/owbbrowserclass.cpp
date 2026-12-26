@@ -2134,17 +2134,12 @@ DEFMMETHOD(HandleEvent)
             {
                 data->mouse_inside = mouse_inside;
 
-#if !OS(AMIGAOS4)
+#if !OS(AMIGAOS) // MUI follows the mouse itself: MUIA_PointerType, see MA_OWBBrowser_Pointer
                 if(is_morphos2() && getv(app, MA_OWBApp_EnablePointers))
                 {
                     set(_window(obj), WA_PointerType, mouse_inside ? data->pointertype : POINTERTYPE_NORMAL);
                 }
-#else
-                if(getv(app, MA_OWBApp_EnablePointers))
-                {
-					SetWindowPointer(_window(obj), WA_Pointer, mouse_inside ? data->pointertype : NULL, TAG_DONE);
-                }
-#endif                
+#endif
             }
         
             return MUI_EventHandlerRC_Eat;
@@ -2506,17 +2501,12 @@ DEFMMETHOD(HandleEvent)
             if (data->mouse_inside != mouse_inside)
             {
                 data->mouse_inside = mouse_inside;
-#if !OS(AMIGAOS)                
+#if !OS(AMIGAOS) // MUI follows the mouse itself: MUIA_PointerType, see MA_OWBBrowser_Pointer
                 if(is_morphos2() && getv(app, MA_OWBApp_EnablePointers))
                 {
                     set(_window(obj), WA_PointerType, mouse_inside ? data->pointertype : POINTERTYPE_NORMAL);
                 }
-#else
-                if(getv(app, MA_OWBApp_EnablePointers))
-                {
-					SetWindowPointer(_window(obj), WA_Pointer, mouse_inside ? data->pointertype : NULL, TAG_DONE);
-                }
-#endif                
+#endif
             }
         }
     }
