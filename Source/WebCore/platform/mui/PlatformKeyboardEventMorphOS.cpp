@@ -80,6 +80,26 @@ static __attribute__((destructor)) void unicode_map_exit(void)
 #if OS(AMIGAOS)
 // utils.cpp: byte typed in the local encoding -> Unicode, with codesets.library. Global scope, not WebCore::.
 extern uint32 amigaToUnicodeChar(uint32 c);
+
+// The character a key types, 0 for a key that types none. MapRawKey answers with one byte in the local encoding on
+// AmigaOS 4, and with UTF-8 on ARiAOS4: two or three bytes for the accented letters and the euro sign.
+static char32_t characterForKey(const struct InputEvent* ie)
+{
+    TEXT buffer[16];
+    int32 length = MapRawKey(ie, (STRPTR)buffer, sizeof(buffer), NULL);
+
+    if (length <= 0)
+        return 0;
+    if (length == 1)
+        return amigaToUnicodeChar((unsigned char)buffer[0]);
+
+    // A function key's control sequence is not UTF-8 of a single character.
+    String text = String::fromUTF8(std::span { reinterpret_cast<const char*>(buffer), static_cast<size_t>(length) });
+    if (text.isEmpty())
+        return 0;
+    char32_t character = text.characterStartingAt(0);
+    return text.length() == static_cast<unsigned>(U16_LENGTH(character)) ? character : 0;
+}
 #endif
 
 namespace WebCore {
@@ -350,7 +370,7 @@ static String keyIdentifierForAmigaKeyCode(struct IntuiMessage *im)
         default:
             {
                 struct InputEvent ie;
-                TEXT c = '?';
+                char32_t c;
 
                 ie.ie_NextEvent = NULL;
                 ie.ie_Class = IECLASS_RAWKEY;
@@ -360,7 +380,15 @@ static String keyIdentifierForAmigaKeyCode(struct IntuiMessage *im)
                 //ie.ie_Qualifier = im->Qualifier & ~(IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND);
                 ie.ie_EventAddress = (APTR *) *((ULONG *)im->IAddress);
 
-                if (MapRawKey(&ie, (STRPTR)&c, 1, NULL) == 1)
+#if OS(AMIGAOS)
+                c = characterForKey(&ie);
+                if (c)
+#else
+                TEXT local = '?';
+                bool mapped = MapRawKey(&ie, (STRPTR)&local, 1, NULL) == 1;
+                c = (unsigned char)local;
+                if (mapped)
+#endif
                 {
                     bool bMeta = im->Qualifier & (IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND);
 
@@ -375,7 +403,7 @@ static String keyIdentifierForAmigaKeyCode(struct IntuiMessage *im)
                     else if(c == 0xA4) // Euro
                         return "U+20AC";
                     else
-                        return WTF::makeString("U+"_s, hex(toASCIIUpper(c), 4));
+                        return WTF::makeString("U+"_s, hex(static_cast<uint32_t>(toASCIIUpper(c)), 4));
                 }     
             }
         }
@@ -566,7 +594,8 @@ PlatformKeyboardEvent::PlatformKeyboardEvent(BalEventKey* event)
 #endif
 
 #if OS(AMIGAOS)
-    UChar aSrc[2];
+    UChar aSrc[2] = { 0, 0 };
+    unsigned length = 0;
     if (IDCMP_RAWKEY == event->Class)
     {
         if (event->Code & IECODE_UP_PREFIX)
@@ -600,13 +629,11 @@ PlatformKeyboardEvent::PlatformKeyboardEvent(BalEventKey* event)
             case RAWKEY_F12:
             case RAWKEY_HOME:
             case RAWKEY_END:
-            aSrc[0] = 0; break;
+                break;
 
             default:
             {
                 struct InputEvent ie;
-                char c = '?';
-
                 ie.ie_NextEvent = NULL;
                 ie.ie_Class = IECLASS_RAWKEY;
                 ie.ie_SubClass = 0;
@@ -614,34 +641,37 @@ PlatformKeyboardEvent::PlatformKeyboardEvent(BalEventKey* event)
                 ie.ie_Qualifier = event->Qualifier;
                 ie.ie_EventAddress = (APTR *) *((ULONG *)event->IAddress);
 
-                if (MapRawKey(&ie, (STRPTR)&c, 1, NULL) == 1)
-                {
-                    if(metaKey())
-                    {
-                        if(c == 'a')
-                            c = 1;
-                        else if(c == 'c')
-                            c = 3;
-                        else if(c == 'v')
-                            c = 16;
-                        else if(c == 'x')
-                            c = 18;
-                    }
+                char32_t c = characterForKey(&ie);
 
-                    // The key comes in the local 8 bit encoding (system codeset, or the one chosen in the preferences)
-                    aSrc[0] = (UChar) amigaToUnicodeChar((unsigned char) c);
+                if(metaKey())
+                {
+                    if(c == 'a')
+                        c = 1;
+                    else if(c == 'c')
+                        c = 3;
+                    else if(c == 'v')
+                        c = 16;
+                    else if(c == 'x')
+                        c = 18;
+                }
+
+                if (U_IS_BMP(c))
+                {
+                    aSrc[0] = (UChar) c;
+                    length = c ? 1 : 0;
                 }
                 else
                 {
-                    aSrc[0] = 0;        
+                    aSrc[0] = U16_LEAD(c);
+                    aSrc[1] = U16_TRAIL(c);
+                    length = 2;
                 }
             }
         }
     }
-    aSrc[1] = 0;
 
     // Only the character itself: passing the array would make String take both elements, adding a NUL after every typed key.
-    String aText(std::span<const UChar> { aSrc, aSrc[0] ? 1u : 0u });
+    String aText(std::span<const UChar> { aSrc, length });
     String aUnmodifiedText(aText);
     String aKeyIdentifier = keyIdentifierForAmigaKeyCode(event);
 
